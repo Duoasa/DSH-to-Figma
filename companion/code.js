@@ -990,7 +990,21 @@ globalThis.DSH_FIGMA_VERSION = "0.5.0-beta.1";
       }data.children.forEach(n=>build(n,root));f.commitUndo?.();return {createdNodeIds:created,rootNodeId:root.id,inputNodeCount:data.count,warnings,layoutContract:'Fixed measured boxes; bounds are relative to the parent. Editable layers, not responsive CSS or executable Code Layers.',requiresVisualReview:true}
     }catch(e){writeFailure(e,created)}
   }
-  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
+  async function shaderPreviews(runtime,args){
+    if(!args.nodeId||!Array.isArray(args.previewScales)||!args.previewScales.length||args.previewScales.length>2||args.previewScales.some(s=>![1,2].includes(s))||new Set(args.previewScales).size!==args.previewScales.length)fail('Select one node and unique previewScales from [1,2]')
+    const value=await shaders(runtime,'list_file_shaders',args),images=[]
+    value.previews=[]
+    if(!value.uses.length){value.previewState=value.complete?'no-applied-shader':'no-shader-in-inspected-scope';return {value,images}}
+    for(const scale of args.previewScales){
+      const report=await scope.DshFigmaScreenshots.capture(runtime,[args.nodeId],{scale},images)
+      const item=report.items[0]
+      value.previews.push({scale,...item,...(report.reconcile?{reconcile:report.reconcile}:{})})
+    }
+    value.previewState=value.previews.every(p=>p.state==='image-returned')?'image-returned':'partial'
+    value.visualAcceptance='not-established'
+    return {value,images}
+  }
+  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');if(method==='list_file_shaders'&&args.previewScales!==undefined)return shaderPreviews(runtime,args);let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
 })(globalThis)
 
 /* MIT — Copyright (c) 2026 Duoasa. Bounded motion reads and controlled, recoverable edits. */
@@ -2355,7 +2369,27 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
           if(source?.type!=='PAGE')throw Error('Source must be a FigJam page')
           await source.loadAsync()
           const copy=wrap(source).clone();copy.name=name
-          return {pageId:copy.id,sourcePageId:id,sourceChildren:source.children.length,copiedChildren:copy.children.length}
+          const bySource=new Map(),connectors=[]
+          function match(original,duplicate){
+            if(!duplicate||original.type!==duplicate.type)throw Error('Cloned structure mismatch; inspect FigJam page '+copy.id)
+            bySource.set(original.id,duplicate.id)
+            if(original.type==='CONNECTOR')connectors.push([original,duplicate])
+            const children=original.children??[],copies=duplicate.children??[]
+            if(children.length!==copies.length)throw Error('Cloned child count mismatch; inspect FigJam page '+copy.id)
+            children.forEach((child,i)=>match(child,copies[i]))
+          }
+          match(source,copy)
+          let attachedEnds=0
+          for(const [before,after] of connectors)for(const field of ['connectorStart','connectorEnd']){
+            const endpoint=before[field],sourceId=endpoint?.endpointNodeId
+            if(!sourceId)continue
+            const expected=bySource.get(sourceId)
+            if(!expected)throw Error('Connector endpoint outside the source page; inspect FigJam page '+copy.id)
+            if(after[field]?.endpointNodeId!==expected)after[field]={...endpoint,endpointNodeId:expected}
+            if(after[field]?.endpointNodeId!==expected)throw Error('Could not verify connector '+after.id+' on page '+copy.id)
+            attachedEnds++
+          }
+          return {pageId:copy.id,sourcePageId:id,sourceChildren:source.children.length,copiedChildren:copy.children.length,connectors:connectors.length,verifiedAttachedEnds:attachedEnds}
         },
         async editSlide(id,{name,notes,clone=false}={}){
           if(figma.editorType!=='slides')throw Error('Requires an open Slides file')
@@ -2543,7 +2577,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
           if(modeIds){const available=new Set(collections.filter(c=>!collectionIds||collectionIds.has(c.id)).flatMap(c=>c.modes.map(mode=>mode.modeId)));if([...modeIds].some(id=>!available.has(id)))throw new Error('modeIds contains an unknown mode')}
           value={collections:collections.filter(c=>!active||relevant.has(c.id)||collectionIds?.has(c.id)).map(c=>({id:c.id,name:c.name,...this.collectionCapability(c),modes:modeIds?c.modes.filter(mode=>modeIds.has(mode.modeId)):c.modes,defaultModeId:c.defaultModeId,...(args.profile==='summary'?{}:{variableIds:active?page.items.filter(v=>v.variableCollectionId===c.id).map(v=>v.id):c.variableIds,...(active?{variableIdsScope:'returned-page'}:{})})})),variables:page.items.map(v=>args.profile==='summary'?{id:v.id,name:v.name,resolvedType:v.resolvedType,variableCollectionId:v.variableCollectionId}:{id:v.id,key:v.key,name:v.name,resolvedType:v.resolvedType,valuesByMode:modeIds?Object.fromEntries(Object.entries(v.valuesByMode).filter(([id])=>modeIds.has(id))):v.valuesByMode,scopes:v.scopes,description:v.description,variableCollectionId:v.variableCollectionId}),...(active?{pagination:page.pagination,coverage:{source:'local-file',collections:'returned-variable-page-and-requested-collections',variables:'filtered-variable-page',localCollectionCount:collections.length,emptyLocalCollectionCount:collections.filter(c=>c.variableIds.length===0).length,collectionInventoryComplete:false,libraryCollectionsIncluded:false}}:{})};break
         }
-        case 'get_libraries': value = { variableCollections: await f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
+        case 'get_libraries': value = { variableCollections: await scope.DshFigmaCapabilities.boundedRead(()=>f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(),'Team library catalog',12000), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
         case 'search_design_system': {
           if(args.includeLibraryKeys!==undefined&&(!Array.isArray(args.includeLibraryKeys)||args.includeLibraryKeys.length))throw new Error('Cloud library search is unavailable locally; use get_libraries and import known published keys')
           if(args.queries!==undefined){

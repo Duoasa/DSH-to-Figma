@@ -210,5 +210,19 @@
       }data.children.forEach(n=>build(n,root));f.commitUndo?.();return {createdNodeIds:created,rootNodeId:root.id,inputNodeCount:data.count,warnings,layoutContract:'Fixed measured boxes; bounds are relative to the parent. Editable layers, not responsive CSS or executable Code Layers.',requiresVisualReview:true}
     }catch(e){writeFailure(e,created)}
   }
-  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
+  async function shaderPreviews(runtime,args){
+    if(!args.nodeId||!Array.isArray(args.previewScales)||!args.previewScales.length||args.previewScales.length>2||args.previewScales.some(s=>![1,2].includes(s))||new Set(args.previewScales).size!==args.previewScales.length)fail('Select one node and unique previewScales from [1,2]')
+    const value=await shaders(runtime,'list_file_shaders',args),images=[]
+    value.previews=[]
+    if(!value.uses.length){value.previewState=value.complete?'no-applied-shader':'no-shader-in-inspected-scope';return {value,images}}
+    for(const scale of args.previewScales){
+      const report=await scope.DshFigmaScreenshots.capture(runtime,[args.nodeId],{scale},images)
+      const item=report.items[0]
+      value.previews.push({scale,...item,...(report.reconcile?{reconcile:report.reconcile}:{})})
+    }
+    value.previewState=value.previews.every(p=>p.state==='image-returned')?'image-returned':'partial'
+    value.visualAcceptance='not-established'
+    return {value,images}
+  }
+  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');if(method==='list_file_shaders'&&args.previewScales!==undefined)return shaderPreviews(runtime,args);let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
 })(globalThis)

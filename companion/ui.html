@@ -92,6 +92,7 @@ function activity(label,tone='idle'){
 function jobLabel(job){
  const method=job.method
  if(method==='use_figma')return job.args?.readOnly?'正在读取画板':'正在执行画板脚本'
+ if(method==='list_file_shaders'&&job.args?.previewScales)return '正在检查 Shader 多倍率预览'
  if(method==='get_screenshot')return '正在截图'
  if(method==='set_design_reference'||method==='clear_design_reference')return '正在更新设计参考'
  if(method==='compare')return '正在对比画板'
@@ -205,6 +206,9 @@ async function poll(epoch){
     captureOptions=report.reconcile?.args||(merge?captureOptions:{})
     const summary=displayCaptures(report,result.result.images,merge)
     activity((report.writeState==='completed'?'写入完成 · ':'')+summary,retryCapture.hidden?'idle':'attention')
+   }else if(job.method==='list_file_shaders'&&Array.isArray(report?.previews)){
+    const ready=report.previews.filter(item=>item.state==='image-returned')
+    activity(report.previews.length?'Shader 预览 · '+ready.map(p=>p.scale+'×').join('、')+' 已导出':'检查范围内未发现 Shader',ready.length===report.previews.length?'idle':'attention')
    }else if(result.result?.verification?.state==='failed'){
     activity((result.result.verification.writeState==='completed'?'写入完成 · ':'')+'截图失败','attention')
    }else activity(result.ok?'操作完成':(result.executionState==='read-only'?'读取失败':'操作失败，查看 DSH 详情'),result.ok?'idle':'attention')
