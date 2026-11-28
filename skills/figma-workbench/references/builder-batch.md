@@ -9,6 +9,8 @@ use_figma({code:"/* edit known targets */ return {ids}",verify:{resultPath:"ids"
 
 一次可指定 200 个 ID，一次返回最多 8 张 PNG，总计 16 MiB，每张最多 8 MiB。逐项读取 items，按 reconcile.args 只补缺图。单项超过限制时调低 scale 或 maxDimension。隐藏图层不能提供外观证据。已完成写入后只处理验证。返回图片后还须查看实际像素。面板提供本地选区预览和按 ID 补截，DSH 要接收附件时用 get_screenshot。
 
+`items[].state` 为 `image-returned` 时，用 `imageIndex` 找对应的图片附件。遇到 `failed` 先看该项的 `error`；`pending` 且 `reason` 为 `delivery-budget` 时按返回的补截参数继续。面板的「仅补截缺少的 N 项」在本地合并预览；对话需要补图时，让 DSH 调用返回的只读 `get_screenshot`。
+
 在 `use_figma({builder:true,code})` 中使用下列写法。计划对象先登记，显式 done 后可读 node 和真实 id。正常返回时会提交尚未执行的计划。异常或部分执行后先检查画布。每次调用有独立计划，下一次用真实 ID 重新定位。
 
 ```js
