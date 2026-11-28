@@ -49,7 +49,7 @@ Finally, confirm the connection with figma_status.
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-Use `dsh-to-figma@0.4.1` to pin this version. No npm account is required; the DSH plugin manager installs and activates the package.
+Use `dsh-to-figma@0.4.1` to pin the published stable version. No npm account is required; the DSH plugin manager installs and activates the package.
 
 1. Enable **DSH to Figma** in DSH and run `figma_setup` to generate the companion.
 2. In Figma Desktop, choose **Plugins → Development → Import plugin from manifest…** and select the returned `manifest.json`.
@@ -58,6 +58,19 @@ Use `dsh-to-figma@0.4.1` to pin this version. No npm account is required; the DS
 To update, repeat the installation command, run `figma_setup`, then close and rerun the Figma plugin.
 
 ## Features
+
+### Additions in the local 0.5 beta
+
+These features are available to users who have the local 0.5 beta installed. The npm commands above install the public 0.4.1 release.
+
+- **Batch screenshots and retries** — Select frames or components and preview each one in the Figma panel, or ask DSH for a batch of PNGs by node ID. The panel identifies missing images so you can fix the target and retry just those items. Successful results stay in the list.
+- **Current operation** — The panel shows when DSH is reading or writing the canvas, taking screenshots or exporting. It shows screenshot progress and identifies team library read timeouts.
+- **Components and variables** — Use `$fig` to build layouts, components and variants in batches, fill instance slots, bind variables and import published library components, styles and variables by key.
+- **3D and shaders** — Where the editor supports them, set rotation on three axes, Z translation and parent perspective, read motion tracks that can be expressed in CSS, and preview nodes that use shaders at 1× and 2×.
+- **Web and code** — Import inline SVGs and accessible raster images from webpages, index SwiftUI views in a workspace and generate local Code Connect templates for React components.
+- **FigJam and Slides** — Where supported, clone a FigJam page with its connectors, edit or duplicate a slide by ID, and update speaker notes.
+
+### Features in the stable 0.4.1 release
 
 <table>
 <tr>
