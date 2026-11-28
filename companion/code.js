@@ -1,4 +1,4 @@
-globalThis.DSH_FIGMA_VERSION = "0.4.1";
+globalThis.DSH_FIGMA_VERSION = "0.5.0";
 /* MIT — Copyright (c) 2026 Duoasa. Public figma-use helper contract, local implementation. */
 ;(function (scope) {
   const forbidden = new Set(['__proto__', 'prototype', 'constructor'])
@@ -129,7 +129,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
   const available = reason => status('available', reason)
   const message = error => String(error?.message || error).slice(0, 300)
   const failure = error => status(/not (?:a )?supported|not available|not enabled|no such property/i.test(message(error)) ? 'unavailable' : 'unknown', message(error))
-  const motionFields = ['reactions', 'motion', 'manualKeyframeTracks', 'animationStyles', 'timelines', 'animations']
+  const motionFields = ['reactions', 'motion', 'manualKeyframeTracks', 'animationStyles', 'timelines', 'animations','transform3d','transformOrigin','scene3d']
   const bytes = value => {
     const text = JSON.stringify(value)
     return unescape(encodeURIComponent(text)).length
@@ -149,11 +149,17 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     if (/not (?:a )?supported|not available|not enabled|no such property/i.test(text)) return unavailable(label + ' API is unavailable in this editor or file')
     return unknown(label + ' read could not be verified; retry after checking editor and file access')
   }
+  async function boundedRead(start,label,ms=5000) {
+    let timer
+    try {
+      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(label+' timed out in the current file'),{failureClass:'read-timeout'})),ms)})])
+    } finally { clearTimeout(timer) }
+  }
   async function listProbe(object, method, label) {
     try {
       if (typeof object?.[method] !== 'function') return unavailable(label + ' list API is not exposed')
       // One native read, no item iteration, import, or recursive discovery.
-      const value = await object[method]()
+      const value = await boundedRead(()=>object[method](),label)
       return Array.isArray(value) ? available(label + ' list read succeeded with current permissions; resource metadata omitted, imports and writes unverified') : unknown(label + ' returned an unexpected list response')
     } catch (error) { return nativeFailure(error,label) }
   }
@@ -202,7 +208,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
       const api = figma.motion
       if (typeof api?.figmaAnimationStyles !== 'function') features.animationDefinitions = unavailable('figma.motion.figmaAnimationStyles is not exposed')
       else {
-        definitions = await api.figmaAnimationStyles()
+        definitions = await boundedRead(()=>api.figmaAnimationStyles(),'Animation definitions')
         if (!Array.isArray(definitions)) throw new Error('Unexpected animation definition response')
         features.animationDefinitions = available('Animation definitions read successfully')
       }
@@ -213,7 +219,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     try {
       if (typeof figma.getLocalCustomAnimationStylesAsync !== 'function') features.customAnimationStyles = unavailable('Async custom animation style API is not exposed')
       else {
-        const styles = await figma.getLocalCustomAnimationStylesAsync()
+        const styles = await boundedRead(()=>figma.getLocalCustomAnimationStylesAsync(),'Local styles')
         if (!Array.isArray(styles)) throw new Error('Unexpected custom animation style response')
         features.customAnimationStyles = available('Local custom animation styles read successfully')
       }
@@ -231,6 +237,12 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     }
     features.variableCreation=typeof figma.variables?.createVariable==='function'?available('Variable constructor exposed; collection permission and mode quota unknown'):unavailable('Variable constructor not exposed')
     try { features.codeLayerCreation=typeof figma.createCodeLayer==='function'?available('Code Layer constructor exposed; signature and writes unverified'):unavailable('Local Code Layer constructor is not exposed') } catch { features.codeLayerCreation=unknown('Code Layer constructor exposure could not be checked') }
+    for(const key of ['transform3d','transformOrigin','scene3d']){
+      features[key]=sample?read(sample,key).capability:unknown('Select a scene node to inspect this field')
+    }
+    features.figjamPages=constructors(figma,'figjam',['createPage'])
+    features.svgComponents=typeof figma.createComponentFromNode==='function'?available('Native SVG root conversion exposed; write unverified'):unavailable('Component conversion is not exposed')
+    features.slots=sample?.type==='COMPONENT'?(typeof sample.createSlot==='function'?available('Native slot creation exposed'):unavailable('Slot constructor not exposed on component')):unknown('Pass a component ID to inspect slot creation')
     features.nativeVideoExport = nativeVideo(figma,requestedNode)
     features.shaderCatalog = await listProbe(figma,'listAvailableShaders','Shader catalog')
     try {
@@ -268,7 +280,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     if (result.truncated) result.continuation = {nodeId:node.id, fields:result.omittedFields, maxBytes:Math.min(2097152, maxBytes * 2), hint:'Request omitted fields separately, increase maxBytes, or inspect named tracks with use_figma. No omitted field was returned.'}
     return result
   }
-  scope.DshFigmaCapabilities = {probe, motionContext}
+  scope.DshFigmaCapabilities = {probe, motionContext, boundedRead}
 })(globalThis)
 
 /* MIT — Copyright (c) 2026 Duoasa. Bounded semantic reads; never mutates the canvas. */
@@ -887,7 +899,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     if(method==='get_shaders'){
       requireApi(f,['listAvailableShaders']);const offset=integer(args.offset??0,0,100000,'offset'),limit=integer(args.limit??50,1,100,'limit')
       const ids=args.shaderIds===undefined?null:new Set(array(args.shaderIds,100,'shaderIds',1).map(x=>text(x,200,'shaderId')))
-      const all=await f.listAvailableShaders();if(!Array.isArray(all))fail('Invalid shader catalog from editor')
+      const all=await scope.DshFigmaCapabilities.boundedRead(()=>f.listAvailableShaders(),'Shader catalog');if(!Array.isArray(all))fail('Invalid shader catalog from editor')
       const selected=all.filter(s=>!ids||ids.has(s.id)),page=selected.slice(offset,offset+limit),rows=[];let total=0
       for(const s of page){const item={id:s.id,name:s.name,type:s.type,imported:s.imported,...(ids?{propertyDefinitions:s.propertyDefinitions??null}:{})};const size=bytes(item);if(total+size>65536)break;total+=size;rows.push(item)}
       if(page.length&&!rows.length)fail('Shader metadata exceeds budget; inspect selected definitions with use_figma')
@@ -915,11 +927,33 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
       const next=current.slice(),old=next[index],same=old?.type==='SHADER'&&old.id===shaderId
       const value={...(same?old:{}),type:'SHADER',id:shaderId,visible:same?old.visible!==false:true,properties:{...(same?old.properties:{}),...props}}
       next.splice(index,index<next.length?1:0,value);writeAttempted=true;runtime.mutationEntered=true;node[slot]=next;f.commitUndo?.()
-      return {mutatedNodeIds:[node.id],shaderId,slot,index,importedResource:imported}
+      const applied=node[slot]?.[index]
+      return {mutatedNodeIds:[node.id],shaderId,slot,index,importedResource:imported,readback:applied?.type==='SHADER'?{id:applied.id,properties:applied.properties??{}}:null}
     }catch(e){if(importAttempted||writeAttempted){const out=new Error(String(e?.message||e)+(importAttempted?'; shader '+shaderId+(imported?' was imported':' import was attempted')+'. Inspect the file resource before retrying.':'')+(writeAttempted?'; target write attempted for node '+node.id+'. Inspect its '+slot+' before retrying.':''));out.safeToRetryWithoutCanvasRead=false;out.mutatedNodeIds=writeAttempted?[node.id]:[];out.importedShaderIds=imported?[shaderId]:[];throw out}throw e}
   }
   const cssKeys=new Set(['backgroundColor','color','fontFamily','fontStyle','fontSize','fontWeight','textAlign','lineHeight','opacity','borderRadius','borderColor','borderWidth','overflow','display','position','boxSizing'])
   const cssNumber=(v,min,max,key)=>number(typeof v==='string'&&/^-?[\d.]+px$/.test(v)?parseFloat(v):v,min,max,key)
+  function snapshotAsset(value){
+    if(!value)return null
+    if(bytes(value)>410000)fail('DOM asset exceeds the capture budget')
+    if(value.kind==='png'){
+      if(!['FILL','FIT'].includes(value.scaleMode)||typeof value.data!=='string'||!value.data.startsWith('iVBORw0KGgo')||!/^[a-z0-9+/]+=*$/i.test(value.data))fail('Invalid DOM PNG')
+      return value
+    }
+    if(value.kind!=='svg'||value.tree?.tag!=='svg')fail('Invalid DOM SVG')
+    let count=0
+    const allowedTags=new Set(['svg','g','path','rect','circle','ellipse','line','polygon','polyline'])
+    const allowedAttributes=new Set(['viewBox','width','height','d','x','y','x1','y1','x2','y2','cx','cy','r','rx','ry','points','transform','fill','stroke','stroke-width','stroke-linecap','stroke-linejoin','fill-rule','fill-opacity','stroke-opacity','opacity'])
+    function serialize(n){
+      if(++count>256||!allowedTags.has(n?.tag)||!Array.isArray(n.children))fail('Unsupported DOM vector')
+      const attrs=Object.entries(n.attrs).map(([key,value])=>{
+        if(!allowedAttributes.has(key)||typeof value!=='string'||/[<>&"']|url\s*\(/i.test(value))fail('Invalid DOM vector attribute')
+        return ' '+key+'="'+value+'"'
+      })
+      return '<'+n.tag+attrs.join('')+'>'+n.children.map(serialize).join('')+'</'+n.tag+'>'
+    }
+    return {kind:'svg',svg:serialize(value.tree)}
+  }
   function prepareDom(snapshot) {
     object(snapshot,'snapshot');const width=number(snapshot.width,1,30000,'snapshot.width'),height=number(snapshot.height,1,30000,'snapshot.height'),warnings=[];let count=0,totalText=0
     function read(n,path){object(n,path);if(++count>500)fail('DOM snapshot exceeds 500 nodes');const b=object(n.bounds,path+'.bounds'),s=object(n.styles??{},path+'.styles');const bounds={x:number(b.x,-100000,100000,'x'),y:number(b.y,-100000,100000,'y'),width:number(b.width,.01,30000,'width'),height:number(b.height,.01,30000,'height')}
@@ -931,24 +965,46 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
       if(styles.textAlign!==undefined&&!['left','center','right','justify'].includes(styles.textAlign))fail('Unsupported textAlign')
       for(const key of ['fontFamily','fontStyle'])if(styles[key]!==undefined)text(styles[key],100,key)
       if(styles.fontWeight!==undefined&&!['normal','400',400].includes(styles.fontWeight)&&!styles.fontStyle)warnings.push({path,property:'fontWeight',reason:'provide-exact-fontStyle-to-preserve-weight'})
-      if(['img','video','canvas','iframe','svg'].includes(tag.toLowerCase()))warnings.push({path,tag,reason:'asset-not-imported; box-only'})
-      return {name:text(n.key??tag,200,'node key'),tag,bounds,styles,text:chars,children:array(n.children??[],500,'children').map((c,i)=>read(c,path+'.children['+i+']'))}
+      const asset=snapshotAsset(n.asset)
+      if(!asset&&['img','video','canvas','iframe','svg'].includes(tag.toLowerCase()))warnings.push({path,tag,reason:'asset-not-imported; box-only'})
+      return {name:text(n.key??tag,200,'node key'),tag,bounds,styles,asset,text:chars,children:array(n.children??[],500,'children').map((c,i)=>read(c,path+'.children['+i+']'))}
     }
-    return {width,height,name:text(snapshot.name??'DOM snapshot',200,'snapshot.name'),children:array(snapshot.children,500,'children').map((n,i)=>read(n,'children['+i+']')),warnings,count}
+    return {width,height,background:snapshot.backgroundColor?color(snapshot.backgroundColor):null,name:text(snapshot.name??'DOM snapshot',200,'snapshot.name'),children:array(snapshot.children,500,'children').map((n,i)=>read(n,'children['+i+']')),warnings,count}
   }
   async function dom(runtime,args){
     const f=runtime.figma;writable(f);editor(f,'figma');requireApi(f,['createFrame','createText']);const data=prepareDom(args.snapshot),pos=origin(f,args.origin),fonts=new Map(),resolved=new Map(),warnings=data.warnings.slice(),fontPolicy=args.fontPolicy??'fallback'
     if(!['strict','fallback'].includes(fontPolicy))fail('fontPolicy must be strict or fallback')
     const collect=n=>{if(n.text!==null){const font={family:n.styles.fontFamily??'Inter',style:n.styles.fontStyle??'Regular'};fonts.set(JSON.stringify(font),font)}n.children.forEach(collect)};data.children.forEach(collect);for(const [key,font] of fonts){try{await loadFont(f,font);resolved.set(key,font)}catch(error){if(fontPolicy==='strict')throw error;const fallback={family:'Inter',style:'Regular'};await loadFont(f,fallback);resolved.set(key,fallback);warnings.push({reason:'font-substituted',requested:font,used:fallback})}}
     const created=[]
-    try{runtime.mutationEntered=true;const root=f.createFrame();created.push(root.id);root.name=data.name;root.resize(data.width,data.height);root.x=pos.x;root.y=pos.y;root.fills=[]
-      function build(spec,parent){const n=f.createFrame();created.push(n.id);parent.appendChild(n);n.name=spec.name;n.resize(spec.bounds.width,spec.bounds.height);n.x=spec.bounds.x;n.y=spec.bounds.y;const s=spec.styles;n.fills=s.backgroundColor?[paint(s.backgroundColor)]:[];if(s.opacity!==undefined)n.opacity=s.opacity;if(s.borderRadius!==undefined)n.cornerRadius=s.borderRadius;if(s.borderWidth>0){n.strokeWeight=s.borderWidth;n.strokeAlign='INSIDE';n.strokes=[paint(s.borderColor??color('#000000'))]}n.clipsContent=s.overflow==='hidden'||s.overflow==='clip';if(s.display==='none')n.visible=false
+    try{runtime.mutationEntered=true;const root=f.createFrame();created.push(root.id);root.name=data.name;root.resize(data.width,data.height);root.x=pos.x;root.y=pos.y;root.fills=data.background?[paint(data.background)]:[]
+      function build(spec,parent){
+        if(spec.asset?.kind==='svg'){
+          const vector=f.createNodeFromSvg(spec.asset.svg);created.push(vector.id);parent.appendChild(vector)
+          vector.name=spec.name;vector.resize(spec.bounds.width,spec.bounds.height);vector.x=spec.bounds.x;vector.y=spec.bounds.y
+          return
+        }
+        const n=f.createFrame();created.push(n.id);parent.appendChild(n);n.name=spec.name;n.resize(spec.bounds.width,spec.bounds.height);n.x=spec.bounds.x;n.y=spec.bounds.y;const s=spec.styles;n.fills=s.backgroundColor?[paint(s.backgroundColor)]:[];if(s.opacity!==undefined)n.opacity=s.opacity;if(s.borderRadius!==undefined)n.cornerRadius=s.borderRadius;if(s.borderWidth>0){n.strokeWeight=s.borderWidth;n.strokeAlign='INSIDE';n.strokes=[paint(s.borderColor??color('#000000'))]}n.clipsContent=s.overflow==='hidden'||s.overflow==='clip';if(s.display==='none')n.visible=false
+        if(spec.asset?.kind==='png'){const image=f.createImage(f.base64Decode(spec.asset.data));n.fills=[...n.fills,{type:'IMAGE',imageHash:image.hash,scaleMode:spec.asset.scaleMode}]}
         if(spec.text!==null){const t=f.createText();created.push(t.id);n.appendChild(t);t.name='Text';t.fontName=resolved.get(JSON.stringify({family:s.fontFamily??'Inter',style:s.fontStyle??'Regular'}));t.fontSize=s.fontSize??16;t.characters=spec.text;t.fills=[paint(s.color??color('#000000'))];t.textAlignHorizontal=({left:'LEFT',center:'CENTER',right:'RIGHT',justify:'JUSTIFIED'})[s.textAlign??'left'];if(typeof s.lineHeight==='number')t.lineHeight={unit:'PIXELS',value:s.lineHeight};t.resize(spec.bounds.width,Math.max(1,t.fontSize));t.textAutoResize='HEIGHT';t.x=0;t.y=0;if(t.height>spec.bounds.height+1)warnings.push({nodeId:t.id,reason:'text-overflow',textHeight:t.height,boxHeight:spec.bounds.height})}
         spec.children.forEach(c=>build(c,n))
       }data.children.forEach(n=>build(n,root));f.commitUndo?.();return {createdNodeIds:created,rootNodeId:root.id,inputNodeCount:data.count,warnings,layoutContract:'Fixed measured boxes; bounds are relative to the parent. Editable layers, not responsive CSS or executable Code Layers.',requiresVisualReview:true}
     }catch(e){writeFailure(e,created)}
   }
-  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
+  async function shaderPreviews(runtime,args){
+    if(!args.nodeId||!Array.isArray(args.previewScales)||!args.previewScales.length||args.previewScales.length>2||args.previewScales.some(s=>![1,2].includes(s))||new Set(args.previewScales).size!==args.previewScales.length)fail('Select one node and unique previewScales from [1,2]')
+    const value=await shaders(runtime,'list_file_shaders',args),images=[]
+    value.previews=[]
+    if(!value.uses.length){value.previewState=value.complete?'no-applied-shader':'no-shader-in-inspected-scope';return {value,images}}
+    for(const scale of args.previewScales){
+      const report=await scope.DshFigmaScreenshots.capture(runtime,[args.nodeId],{scale},images)
+      const item=report.items[0]
+      value.previews.push({scale,...item,...(report.reconcile?{reconcile:report.reconcile}:{})})
+    }
+    value.previewState=value.previews.every(p=>p.state==='image-returned')?'image-returned':'partial'
+    value.visualAcceptance='not-established'
+    return {value,images}
+  }
+  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');if(method==='list_file_shaders'&&args.previewScales!==undefined)return shaderPreviews(runtime,args);let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
 })(globalThis)
 
 /* MIT — Copyright (c) 2026 Duoasa. Bounded motion reads and controlled, recoverable edits. */
@@ -995,7 +1051,9 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
   const channels = {
     TRANSLATION_X:[['tx','x','px']], TRANSLATION_Y:[['ty','y','px']], TRANSLATION_XY:[['tx','x','px'],['ty','y','px']],
     SCALE_X:[['sx','x','']], SCALE_Y:[['sy','y','']], SCALE_XY:[['sx','x',''],['sy','y','']],
-    ROTATION:[['rot',null,'deg']], OPACITY:[['opacity',null,'']]
+    TRANSFORM_3D_ROTATION_X:[['rx',null,'deg']], TRANSFORM_3D_ROTATION_Y:[['ry',null,'deg']],
+    TRANSFORM_3D_ROTATION_Z:[['rz',null,'deg']], TRANSFORM_3D_TRANSLATION_Z:[['tz',null,'px']],
+    SCENE_3D_PERSPECTIVE:[['perspective',null,'px']], ROTATION:[['rot',null,'deg']], OPACITY:[['opacity',null,'']]
   }
   function cssFor(item) {
     const unsupported = [], tracks = [], occupied = new Set(), raw = item.manualKeyframeTracks
@@ -1004,6 +1062,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
     for (const [field, binding] of Object.entries(raw || {})) {
       try {
         const target = channels[field]
+        if(field.startsWith('TRANSFORM_3D_')&&(!item.transform3d||item.transform3d.type==='FREEFORM'))throw Error('A readable fixed-order pose is required for 3D conversion')
         if (!target) throw Error('Property has no supported CSS conversion')
         if (!binding || !Array.isArray(binding.keyframes) || binding.keyframes.length < 2 || binding.keyframes.length > 500) throw Error('Requires 2–500 native keyframes')
         if (target.some(([name]) => occupied.has(name))) throw Error('Overlapping scalar and vector channels are ambiguous')
@@ -1017,6 +1076,7 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
           const values = target.map(([name, axis, unit]) => {
             let v = vector ? native.value?.[axis] : native.value
             if (!finite(v)) throw Error('Keyframe values must be finite')
+            if(field==='SCENE_3D_PERSPECTIVE'&&v<0)throw Error('Negative perspective keyframes are unsupported')
             if (field === 'OPACITY' && (v < 0 || v > 1)) throw Error('Opacity outside 0–1')
             if (field === 'ROTATION') v = -v // Figma is counterclockwise; CSS is clockwise.
             return [name, String(v) + unit]
@@ -1055,9 +1115,25 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
       animations.push(animation + ' ' + duration + 's linear 1 both')
     }
     if (animations.length) {
-      if ([...occupied].some(v => v !== 'opacity')) {
-        const v = (name, fallback) => occupied.has(name) ? 'var(--dsh_' + suffix + '_' + name + ')' : fallback
-        initial.push('transform: translate(' + v('tx','0px') + ', ' + v('ty','0px') + ') rotate(' + v('rot','0deg') + ') scale(' + v('sx','1') + ', ' + v('sy','1') + ');')
+      const v = (name, fallback) => occupied.has(name) ? 'var(--dsh_' + suffix + '_' + name + ')' : fallback
+      const pose=item.transform3d,scene=item.scene3d,pivot=item.transformOrigin
+      if ([...occupied].some(key => !['opacity','perspective'].includes(key)) || pose?.type==='FIXED_ORDER') {
+        const transform=['translate('+v('tx','0px')+', '+v('ty','0px')+')','rotate('+v('rot','0deg')+')']
+        if(pose?.type==='FIXED_ORDER'||['rx','ry','rz','tz'].some(key=>occupied.has(key))){
+          transform.push('translateZ('+v('tz',(pose?.translateZ??0)+'px')+')')
+          for(const [axis,key] of [['X','rx'],['Y','ry'],['Z','rz']])transform.push('rotate'+axis+'('+v(key,(pose?.['rotate'+axis]??0)+'deg')+')')
+        }
+        transform.push('scale('+v('sx','1')+', '+v('sy','1')+')')
+        initial.push('transform: '+transform.join(' ')+';')
+      }
+      if(pose?.backfaceVisible===false)initial.push('backface-visibility: hidden;')
+      if(pivot?.x&&pivot?.y)initial.push('transform-origin: '+[pivot.x,pivot.y].map(p=>p.value+(p.unit==='PERCENT'?'%':'px')).join(' ')+';')
+      if(scene||occupied.has('perspective')){
+        initial.push('perspective: '+v('perspective',scene?.perspective>0?scene.perspective+'px':'none')+';')
+        if(scene?.preserve3d)initial.push('transform-style: preserve-3d;')
+      }
+      if(item.parentScene?.preserve3d||item.parentScene?.perspective>0){
+        rules.push('.dsh-scene-'+suffix+' { perspective: '+(item.parentScene.perspective>0?item.parentScene.perspective+'px':'none')+'; transform-style: '+(item.parentScene.preserve3d?'preserve-3d':'flat')+'; }')
       }
       initial.push('animation: ' + animations.join(', ') + ';')
       rules.push('.dsh-motion-' + suffix + ' {\n  ' + initial.join('\n  ') + '\n}')
@@ -1081,6 +1157,10 @@ globalThis.DSH_FIGMA_VERSION = "0.4.1";
       coverage.visitedNodes++
       const fields = args.codeFormat ? [...new Set([...(args.fields || []),'manualKeyframeTracks','animationStyles','timelines','reactions','motion'])] : args.fields
       const item = scope.DshFigmaCapabilities.motionContext(node, {...args, fields, maxBytes})
+      if(args.codeFormat){
+        for(const field of ['transform3d','scene3d','transformOrigin']){try{if(node[field]!==undefined)item[field]=node[field]}catch{}}
+        try{if(node.parent?.scene3d)item.parentScene=node.parent.scene3d}catch{}
+      }
       // Reserve room for final coverage/continuation so the whole response respects its budget.
       if (bytes(result) + bytes(item) + 700 > maxBytes) { limits.add('maxBytes'); coverage.traversalComplete = false; return false }
       nodes.push(item); coverage.returnedNodes++
@@ -1444,6 +1524,393 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
  }}
 })(globalThis)
 
+/* Local screenshot delivery. Each item refers to a separate DSH image block. */
+;(function(scope) {
+  const maxImages = 8
+  const maxBytes = 16 * 1024 * 1024
+  function bytes(image) {
+    const data = image.data
+    return data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+  }
+  function exportOptions(args) {
+    const options = {}
+    for (const key of ['scale','maxDimension','quality','contentsOnly']) {
+      if (args[key] !== undefined) options[key] = args[key]
+    }
+    return options
+  }
+  async function capture(runtime, ids, args, images, options = {}) {
+    if (!Array.isArray(ids) || ids.length > 200 || ids.some(id => typeof id !== 'string' || !id.trim())) {
+      throw Error('Provide up to 200 nonempty node IDs; narrow larger selections first')
+    }
+    const items = []
+    let size = images.reduce((total,image) => total + bytes(image), 0)
+    const budget = Math.min(maxBytes, options.byteBudget ?? maxBytes)
+    const settings = exportOptions(args)
+    const targets = [...new Set(ids.map(id => id.trim().replace(/^(\d+)-(\d+)$/, '$1:$2')))]
+    for (const nodeId of targets) {
+      runtime.onCapture({index:items.length+1,total:targets.length,nodeId})
+      const item = {nodeId}
+      items.push(item)
+      if (images.length >= maxImages || size >= budget) {
+        item.state = 'pending'
+        item.reason = 'delivery-budget'
+        continue
+      }
+      try {
+        const node = await runtime.node(nodeId)
+        item.name = node.name
+        if (args.layout) {
+          try { item.layout = scope.DshFigmaQuality.readLayout(node) }
+          catch (error) { item.layout = {state:'failed',error:String(error.message || error)} }
+        }
+        if(node.visible===false)throw Error('Target is hidden; its exported PNG cannot verify its appearance')
+        const image = await runtime.screenshot(node, settings, options.inline === true)
+        const length = bytes(image)
+        if (size + length > budget) {
+          item.state = 'pending'
+          item.reason = 'delivery-budget'
+          continue
+        }
+        const metric = runtime.metrics.images.at(-1)
+        Object.assign(item, {state:'image-returned', imageIndex:images.length, width:metric.width, height:metric.height, bytes:length})
+        image.name = node.name + ' [' + nodeId + ']'
+        images.push(image)
+        size += length
+      } catch (error) {
+        item.state = 'failed'
+        item.error = String(error.message || error)
+      }
+    }
+    const missing = items.filter(item => item.state !== 'image-returned').map(item => item.nodeId)
+    const state = !items.length ? 'empty' : !missing.length ? 'image-returned' : missing.length < items.length ? 'partial' : items.some(item => item.state === 'failed') ? 'failed' : 'pending'
+    return {state,items,visualAcceptance:'not-established',...(missing.length ? {reconcile:{tool:'get_screenshot',args:{nodeIds:missing,...settings,...(args.layout ? {layout:true} : {})}}} : {})}
+  }
+  scope.DshFigmaScreenshots = {capture,bytes,exportOptions}
+})(globalThis)
+
+;(function(scope){
+  function create(figma) {
+    const steps=[],handles=new WeakSet(),api={}
+    let serial=0
+    const styleFields={fills:'Fill',strokes:'Stroke',textStyle:'Text',effects:'Effect',layoutGrids:'Grid'}
+    function resource(kind,load){
+      const provisional='resource:'+ ++serial
+      const h={kind,live:null,get id(){return this.live?.id??provisional},get style(){return kind==='style'?this.live:null},get variable(){return kind==='variable'?this.live:null},get collection(){return kind==='collection'?this.live:null},
+        set(values){steps.push(async()=>assign(h.live,typeof values==='function'?await values(h.live):values));return h},
+        remove(){steps.push(()=>h.live.remove());return h}}
+      handles.add(h)
+      steps.push(async()=>{h.live=await load();if(!h.live)throw Error('Requested '+kind+' could not be resolved')})
+      return h
+    }
+    async function assign(target,options){
+      if(!options)return
+      if(options.fontName)await figma.loadFontAsync(options.fontName)
+      for(const [key,value] of Object.entries(options)){
+        if(key==='codeSyntax'){for(const [platform,syntax] of Object.entries(value))target.setVariableCodeSyntax(platform,syntax)}
+        else target[key]=value
+      }
+    }
+    function rgba(value){
+      if(typeof value!=='string')return value
+      const hex=value.replace(/^#/,'')
+      if(!/^(?:[a-f0-9]{6}|[a-f0-9]{8})$/i.test(hex))throw Error('Expected a six- or eight-digit hex color')
+      const [r,g,b,a=255]=hex.match(/../g).map(c=>parseInt(c,16))
+      return {r:r/255,g:g/255,b:b/255,a:a/255}
+    }
+    function variable(load,collection){
+      const h=resource('variable',load)
+      h.setValues=values=>{
+        steps.push(async()=>{
+          const v=h.live,c=collection?.live||await figma.variables.getVariableCollectionByIdAsync(v.variableCollectionId)
+          const map=typeof values==='function'?await values(v):values
+          for(const [name,input] of Object.entries(map)){
+            const mode=c.modes.find(m=>m.name===name||m.modeId===name)
+            if(!mode)throw Error('Unknown variable mode: '+name)
+            const value=handles.has(input)?figma.variables.createVariableAlias(input.live):v.resolvedType==='COLOR'?rgba(input):input
+            v.setValueForMode(mode.modeId,value)
+          }
+        })
+        return h
+      }
+      h.value=(mode,value)=>h.setValues({[mode]:value})
+      return h
+    }
+    function collection(load){
+      const c=resource('collection',load)
+      for(const [method,type] of [['colorVar','COLOR'],['numVar','FLOAT'],['boolVar','BOOLEAN'],['stringVar','STRING']]){
+        c[method]=({name,values={},...rest})=>variable(()=>figma.variables.createVariable(name,c.live,type),c).set(rest).setValues(values)
+      }
+      c.getVar=key=>variable(async()=>{
+        if(c.live.variableIds.includes(key))return figma.variables.getVariableByIdAsync(key)
+        for(const id of c.live.variableIds){const v=await figma.variables.getVariableByIdAsync(id);if(v?.name===key)return v}
+      },c)
+      return c
+    }
+    api.varCollection=({name,modes})=>{
+      if(!name||!Array.isArray(modes)||!modes.length||modes.some(m=>typeof m!=='string'||!m)||new Set(modes).size!==modes.length)throw Error('Provide a collection name and unique mode names')
+      return collection(()=>{
+        const c=figma.variables.createVariableCollection(name)
+        try{c.renameMode(c.defaultModeId,modes[0]);for(const mode of modes.slice(1))c.addMode(mode)}
+        catch(cause){throw Error(String(cause.message||cause)+'; collection '+c.id+' already exists. Inspect its modes with get_variable_defs({collectionIds:["'+c.id+'"]}) before adding missing variables.')}
+        return c
+      })
+    }
+    api.getVar=id=>variable(()=>/^[a-f0-9]{40}$/i.test(id)?figma.variables.importVariableByKeyAsync(id):figma.variables.getVariableByIdAsync(id))
+    api.getVarCollection=id=>collection(async()=>id.startsWith('VariableCollectionId:')?figma.variables.getVariableCollectionByIdAsync(id):(await figma.variables.getLocalVariableCollectionsAsync()).find(c=>c.id===id||c.name===id))
+    for(const type of ['Paint','Text','Effect','Grid']){
+      api[type.toLowerCase()+'Style']=opts=>resource('style',()=>figma['create'+type+'Style']()).set(opts)
+    }
+    api.getStyle=key=>resource('style',async()=>{
+      if(/^[a-f0-9]{40}$/i.test(key))return figma.importStyleByKeyAsync(key)
+      if(key.startsWith('S:'))return figma.getStyleByIdAsync(key)
+      for(const type of ['Paint','Text','Effect','Grid']){
+        const found=(await figma['getLocal'+type+'StylesAsync']()).find(s=>s.name===key||s.id===key)
+        if(found)return found
+      }
+    })
+    async function bind(node,props){
+      for(const [key,value] of Object.entries(props)){
+        if(handles.has(value)){
+          if(!value.live)throw Error('Resource has not been materialized')
+          if(value.kind==='style'){
+            const field=styleFields[key]
+            if(!field)throw Error('Unsupported style property '+key)
+            await node['set'+field+'StyleIdAsync'](value.id)
+          }else{
+            const fields=key==='cornerRadius'?['topLeftRadius','topRightRadius','bottomLeftRadius','bottomRightRadius']:[key]
+            for(const field of fields)node.setBoundVariable(field,value.live)
+          }
+          delete props[key]
+        }else if(Array.isArray(value)&&['fills','strokes','effects','layoutGrids'].includes(key)){
+          const type=key==='effects'?'Effect':key==='layoutGrids'?'LayoutGrid':'Paint'
+          props[key]=value.map(item=>{
+            let result={...item}
+            for(const [field,v] of Object.entries(item))if(handles.has(v)){
+              result[field]=field==='color'?(type==='Effect'?{r:0,g:0,b:0,a:1}:{r:0,g:0,b:0}):0
+              result=figma.variables['setBoundVariableFor'+type](result,field,v.live)
+            }
+            return result
+          })
+        }
+      }
+    }
+    return {api,bind,async flush(){for(const step of steps.splice(0))await step()}}
+  }
+  scope.DshFigmaBuilderResources={create}
+})(globalThis)
+
+/* Deferred scene construction within one local use_figma operation. */
+;(function(scope){
+  function checkIndependent(nodes){
+    const ids=new Set(nodes.map(n=>n?.id))
+    if(ids.has(undefined)||ids.size!==nodes.length)throw Error('Each target must be a distinct live node')
+    for(const node of nodes){
+      if(node.removed||['PAGE','DOCUMENT'].includes(node.type))throw Error('Expected a live scene node')
+      for(let parent=node.parent;parent;parent=parent.parent)if(ids.has(parent.id))throw Error('Overlapping parent and child targets')
+    }
+  }
+  function checkMove(nodes,parent,index){
+    checkIndependent(nodes)
+    if(!parent||typeof parent.appendChild!=='function'||parent.removed)throw Error('Target parent cannot contain children')
+    if(index!==undefined&&(!Number.isInteger(index)||index<0||index>parent.children.length))throw Error('Invalid insertion index')
+    const ids=new Set(nodes.map(node=>node.id))
+    for(let n=parent;n;n=n.parent)if(ids.has(n.id))throw Error('Cannot move a node into itself or a descendant')
+  }
+  function checkCount(count,max=5){
+    if(!Number.isInteger(max)||max<1||max>200)throw Error('Screenshot max must be 1–200')
+    if(count>max)throw Error('Screenshot query matched '+count+' nodes, exceeding the cap of '+max+'; narrow the query or set max')
+  }
+  const createNames={frame:'Frame',rectangle:'Rectangle',ellipse:'Ellipse',polygon:'Polygon',star:'Star',line:'Line',vector:'Vector',text:'Text',section:'Section',slice:'Slice',component:'Component',page:'Page',autoLayout:'Frame',sticky:'Sticky',connector:'Connector',shapeWithText:'ShapeWithText',codeBlock:'CodeBlock',table:'Table',slide:'Slide',slideRow:'SlideRow'}
+  const combinations={group:'group',union:'union',subtract:'subtract',intersect:'intersect',exclude:'exclude',variants:'combineAsVariants'}
+  function create(figma,capture,resources){
+    let sequence=0,flushing=false,failed=false
+    const plans=new Set(),ops=[],shots=[],fonts=new Map(),byId=new Map()
+    const api={}
+    const createdIds=[]
+    let changes
+    const record=(list,node)=>{if(!list.some(item=>item.id===node.id))list.push({id:node.id,name:node.name})}
+    function handle(kind,props={},source=null){
+      const planId='plan:'+ ++sequence
+      let h={kind,options:{...props},children:[],parent:null,source,definitions:[],live:null,built:false,
+        get id(){return this.live?.id??planId},get node(){return this.live&&!this.live.removed?this.live:null},
+        set(values){if(!this.built&&typeof values!=='function')Object.assign(this.options,values);else ops.push(async()=>{await apply(this.live,values);record(changes.updated,this.live)});return this},
+        remove(){ops.push(()=>{record(changes.deleted,this.live);this.live.remove()});return this},clone(values){return handle('clone',values,this)},
+        moveTo(parent,index){attach(ref(parent),this,index);return this},add(child){attach(this,ref(child));return this},
+        append(child){return this.add(child)},addAt(index,child){attach(this,ref(child),index);return this},
+        reorderChildren(children){ops.push(()=>{const nodes=children.map(child=>ref(child).live);if(nodes.some(n=>n?.parent?.id!==this.id)||new Set(nodes.map(n=>n.id)).size!==nodes.length)throw Error('Invalid reorder children');nodes.forEach((node,i)=>this.live.insertChild(i,node));record(changes.updated,this.live)});return this},
+        replace(other){const replacement=ref(other);ops.push(()=>{checkIndependent([this.live,replacement.live]);const parent=this.live.parent;checkMove([replacement.live],parent);parent.insertChild(parent.children.findIndex(n=>n.id===this.id),replacement.live);record(changes.deleted,this.live);this.live.remove();record(changes.updated,replacement.live)});return this},
+        screenshot(options={}){shots.push({handles:[this],options});return this},
+        gradient(type,stops,transform=[[1,0,0],[0,1,0]]){return this.set({fills:[{type:'GRADIENT_'+type,gradientStops:stops,gradientTransform:transform}]})},
+        image(hash,scaleMode='FILL'){return this.set({fills:[{type:'IMAGE',imageHash:hash,scaleMode}]})},
+        query(selector){if(!this.node){if(typeof selector!=='function')throw Error('Flush the scoped plan before using a string selector');const walk=h=>h.children.flatMap(c=>[c,...walk(c)]);return collection(walk(this).filter(selector))}return api.query(selector,this)},
+      }
+      for(const [method,type,field] of [['textProp','TEXT','characters'],['booleanProp','BOOLEAN','visible'],['instanceSwapProp','INSTANCE_SWAP','mainComponent'],['slotProp','SLOT','slotContentId']]){
+        h[method]=name=>{const d={type,field,name};if(h.built)ops.push(()=>define(h,d));else h.definitions.push(d);return h}
+      }
+      for(const name of Object.keys(factories))h[name]=(...args)=>{const child=factories[name](...args);h.add(child);return child}
+      h=new Proxy(h,{get(target,key,receiver){
+        if(key in target)return Reflect.get(target,key,receiver)
+        if(key==='then')return undefined
+        return target.live?target.live[key]:target.options[key]
+      }})
+      plans.add(h);return h
+    }
+    function ref(value){
+      if(plans.has(value))return value
+      if(typeof value==='string'){if(!byId.has(value))byId.set(value,handle('get',{},value));return byId.get(value)}
+      if(!value?.id)throw Error('Expected a plan node, native node or node ID')
+      if(byId.has(value.id))return byId.get(value.id)
+      const h=handle('native');h.live=value;h.built=true;byId.set(value.id,h);return h
+    }
+    function attach(parent,child,index){
+      for(let p=parent;p;p=p.parent)if(p===child)throw Error('Cyclic planned hierarchy')
+      if(index!==undefined&&(!Number.isInteger(index)||index<0||index>(parent.built?parent.live.children.length:parent.children.length)))throw Error('Invalid insertion index')
+      if(child.parent){const a=child.parent.children;a.splice(a.indexOf(child),1)}
+      child.parent=parent
+      parent.children.splice(index??parent.children.length,0,child)
+      if(parent.built||child.built||child.kind==='get')ops.push(()=>{checkMove([child.live],parent.live,index);if(index===undefined)parent.live.appendChild(child.live);else parent.live.insertChild(index,child.live);record(changes.updated,child.live)})
+    }
+    async function apply(node,values){
+      const obj=typeof values==='function'?await values(node):values
+      if(!obj||!Object.keys(obj).length)return
+      const props={...obj}
+      if(node.type==='TEXT'&&(props.fontName||props.characters!==undefined||props.fontSize!==undefined)){
+        const font=props.fontName||node.fontName
+        if(!font?.family)throw Error('Provide a fontName for mixed-font text')
+        const key=JSON.stringify(font)
+        if(!fonts.has(key))fonts.set(key,figma.loadFontAsync(font))
+        await fonts.get(key)
+        if(props.fontName){node.fontName=props.fontName;delete props.fontName}
+      }
+      if(props.props){
+        const defs=node.componentProperties||{}
+        const entries=Object.entries(props.props).map(([name,value])=>[Object.keys(defs).find(k=>k===name||k.split('#')[0]===name)||name,value])
+        node.setProperties(Object.fromEntries(entries));delete props.props
+      }
+      await resources.bind(node,props)
+      if(props.connectorLineType!==undefined){node.connectorLineType=props.connectorLineType;delete props.connectorLineType}
+      node.set(props)
+    }
+    async function define(h,d){
+      let main=h.live.parent
+      while(main&&main.type!=='COMPONENT')main=main.parent
+      if(!main)throw Error('Component property requires a component ancestor')
+      const owner=main.parent?.type==='COMPONENT_SET'?main.parent:main
+      const defs=owner.componentPropertyDefinitions
+      const existing=Object.keys(defs).find(k=>(k===d.name||k.split('#')[0]===d.name)&&defs[k].type===d.type)
+      const value=d.type==='INSTANCE_SWAP'?(await h.live.getMainComponentAsync())?.id:d.type==='SLOT'?'':h.live[d.field]
+      const key=existing||owner.addComponentProperty(d.name,d.type,value)
+      h.live.componentPropertyReferences={...h.live.componentPropertyReferences,[d.field]:key}
+    }
+    async function resolveNode(value){
+      if(/^[a-f0-9]{40}$/i.test(value)){
+        try{return await figma.importComponentByKeyAsync(value)}catch(first){try{return await figma.importComponentSetByKeyAsync(value)}catch{throw first}}}
+      const node=await figma.getNodeByIdAsync(value)
+      if(!node)throw Error('Node not found: '+value)
+      return node
+    }
+    async function build(h,parent,visiting){
+      if(h.built)return h.live
+      if(visiting.has(h))throw Error('Cyclic builder dependency')
+      visiting.add(h)
+      const opts={...h.options}
+      let n
+      if(h.kind==='get')n=await resolveNode(h.source)
+      else if(h.kind==='clone'||h.kind==='instance'){
+        const src=ref(h.source)
+        const source=src.built?src.live:await build(src,src.parent?.live,visiting)
+        n=h.kind==='clone'?source.clone():(source.type==='COMPONENT_SET'?source.defaultVariant:source).createInstance()
+      }else if(h.kind==='svg'||h.kind==='svgComponent'){
+        if(h.kind==='svgComponent'&&typeof figma.createComponentFromNode!=='function')throw Error('Native SVG component conversion unavailable')
+        n=figma.createNodeFromSvg(h.source)
+        if(h.kind==='svgComponent')n=figma.createComponentFromNode(n)
+      }else if(combinations[h.kind]){
+        if(!h.children.length)throw Error(h.kind+' requires children')
+        const targets=[]
+        for(const child of h.children)targets.push(await build(child,parent,visiting))
+        n=figma[combinations[h.kind]](targets,parent||figma.currentPage)
+      }else{
+        const maker=figma['create'+createNames[h.kind]]
+        if(typeof maker!=='function')throw Error('Current editor does not expose '+h.kind)
+        n=h.kind==='table'?maker(opts.rows??2,opts.columns??2):maker()
+        if(h.kind==='table'){delete opts.rows;delete opts.columns}
+      }
+      h.live=n
+      if(h.kind!=='get')createdIds.push(n.id)
+      if(parent&&n.parent?.id!==parent.id&&h.kind!=='get')parent.appendChild(n)
+      if(h.kind==='autoLayout'){
+        n.layoutMode=opts.layoutMode||'HORIZONTAL';n.primaryAxisSizingMode='AUTO';n.counterAxisSizingMode='AUTO'
+      }
+      await apply(n,opts)
+      if(!combinations[h.kind])for(const child of h.children)await build(child,n,visiting)
+      for(const d of h.definitions)await define(h,d)
+      visiting.delete(h);h.built=true;byId.set(n.id,h);return n
+    }
+    function collection(handles){
+      const result=Array.from(new Set(handles))
+      const methods={first:()=>result[0]??null,last:()=>result.at(-1)??null,toArray:()=>Array.from(result),
+        filter:fn=>collection(Array.prototype.filter.call(result,fn)),slice:(a,b)=>collection(Array.prototype.slice.call(result,a,b)),
+        each:fn=>{result.forEach(fn);return result},set:props=>{result.forEach(h=>h.set(props));return result},
+        values:keys=>result.map(h=>Object.fromEntries(keys.map(k=>[k,h.node?.[k]??h.options[k]]))),
+        screenshot:(options={})=>{checkCount(result.length,options.max);shots.push({handles:result,options});return result},
+        remove:()=>{if(result.every(h=>h.node))checkIndependent(result.map(h=>h.node));result.forEach(h=>h.remove());return result},
+        moveTo:(dest,index)=>{if(result.every(h=>h.node)&&ref(dest).node)checkMove(result.map(h=>h.node),ref(dest).node,index);result.forEach((h,i)=>h.moveTo(dest,index===undefined?undefined:index+i));return result},
+        replace:fn=>{if(result.length>1&&typeof fn!=='function')throw Error('Supply a replacement factory');result.forEach((h,i)=>h.replace(typeof fn==='function'?fn(h,i):fn));return result},
+        query:selector=>collection(result.flatMap(h=>Array.from(h.query(selector))))}
+      for(const [key,value] of Object.entries(methods))Object.defineProperty(result,key,{value})
+      return result
+    }
+    const factories={}
+    for(const kind of [...Object.keys(createNames),...Object.keys(combinations)])factories[kind]=(...args)=>{
+      const name=typeof args[0]==='string'?args.shift():null
+      const opts=args[0]&&!Array.isArray(args[0])?args.shift():{}
+      const h=handle(kind,name?{...opts,name}:opts)
+      for(const child of args[0]||[])attach(h,ref(child))
+      return h
+    }
+    for(const kind of ['svg','svgComponent','instance'])factories[kind]=(source,opts)=>handle(kind,opts,source)
+    Object.assign(api,factories,resources.api,{get:ref,query(selector,scopeNode){
+      const node=scopeNode?ref(scopeNode).node:figma.currentPage
+      if(!node)throw Error('Flush the scope before querying')
+      return collection(node.query(selector).map(ref))
+    },set:(target,props)=>ref(target).set(props),delete:(...targets)=>targets.forEach(h=>ref(h).remove()),
+    move:(node,parent,index)=>ref(node).moveTo(parent,index),clone:(node,props)=>ref(node).clone(props),
+    add:(p,c)=>ref(p).add(c),append:(p,c)=>ref(p).add(c),addAt:(p,i,c)=>ref(p).addAt(i,c),
+    replace:(a,b)=>ref(a).replace(b),reorder:(p,children)=>ref(p).reorderChildren(children),
+    gradient:(n,...args)=>ref(n).gradient(...args),image:(n,...args)=>ref(n).image(...args),
+    async done(){
+      if(flushing||failed)throw Error('This builder is already flushing or failed; inspect previous results')
+      flushing=true
+      const created=[],updated=[],deleted=[]
+      changes={created,updated,deleted}
+      try{
+        const pending=[...plans].filter(h=>!h.built)
+        // Explicit font names are known before resources or nodes are created.
+        for(const h of pending){
+          const font=h.options.fontName
+          if(font&&!fonts.has(JSON.stringify(font)))fonts.set(JSON.stringify(font),figma.loadFontAsync(font))
+        }
+        await Promise.all([...fonts.values()])
+        await resources.flush()
+        for(const h of pending)if(!h.parent||h.parent.built)await build(h,h.parent?.live,new Set())
+        for(const h of pending){if(!h.built)throw Error('Unresolved planned node');if(h.kind!=='get')record(created,h.live);else if(Object.keys(h.options).length)record(updated,h.live)}
+        for(const op of ops.splice(0))await op()
+        for(const shot of shots.splice(0))await capture(shot.handles.map(h=>h.id),shot.options)
+        return {created,updated,deleted}
+      }catch(cause){
+        failed=true
+        // The Figma desktop font loader can reject with a plain string.
+        const error=new Error(String(cause?.message??cause))
+        error.batchResult={kind:'builder',state:'failed',createdNodeIds:[...createdIds],pendingCreates:[...plans].filter(h=>!h.live&&h.kind!=='get').length,pendingCaptures:shots.length,scope:'Observed builder nodes only; inspect existing nodes, resources and raw script writes separately.'}
+        throw error
+      }finally{flushing=false}
+    }})
+    return api
+  }
+  scope.DshFigmaBuilder={create,checkMove,checkIndependent,checkCount}
+})(globalThis)
+
 /* MIT — bounded, explicit cleanup; never a general transaction/Undo. */
 ;(function(scope){
  const disposable=new Set(['FRAME','GROUP','SECTION','TEXT','RECTANGLE','ELLIPSE','LINE','VECTOR','POLYGON','STAR','BOOLEAN_OPERATION'])
@@ -1628,13 +2095,13 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
   const fields = ['id','name','type','visible','locked','x','y','width','height','rotation','opacity','blendMode','fills','strokes','strokeWeight','strokeAlign','effects','cornerRadius','layoutMode','layoutWrap','primaryAxisSizingMode','counterAxisSizingMode','primaryAxisAlignItems','counterAxisAlignItems','layoutSizingHorizontal','layoutSizingVertical','itemSpacing','counterAxisSpacing','paddingTop','paddingRight','paddingBottom','paddingLeft','clipsContent','characters','fontName','fontSize','fontWeight','textAlignHorizontal','textAlignVertical','textAutoResize','lineHeight','letterSpacing','boundVariables','componentProperties','componentPropertyDefinitions','variantProperties','reactions']
   const jsonValue = value => value === undefined || typeof value === 'symbol' ? undefined : JSON.parse(JSON.stringify(value))
   class Runtime {
-    constructor(figma, {onProgress = () => {}} = {}) { this.figma = figma; this.metrics = null; this.readOptions = {}; this.onProgress = onProgress }
+    constructor(figma, {onProgress = () => {}, onCapture = () => {}, onWrite = () => {}} = {}) { this.figma = figma; this.metrics = null; this.readOptions = {}; this.onProgress = onProgress; this.onCapture = onCapture; this.onWrite = onWrite }
     collectionCapability(collection){
       const entry=this.modeLimits?.get(collection.id),valid=entry&&entry.expiresAt>Date.now()&&entry.count===collection.modes.length
       if(entry&&!valid)this.modeLimits.delete(collection.id)
       return {modesAllowed:valid?entry.limit:null,canCreateVariable:collection.remote?'unavailable':'unknown',modeLimitSource:valid?'observed-native-error':'unknown',...(valid?{modeLimitExpiresAt:entry.expiresAt}:{})}
     }
-    recordWrite(entry){if(!this.writeJournal)return;if(this.writeJournal.entries.length<1000)this.writeJournal.entries.push(entry);else this.writeJournal.truncated=true}
+    recordWrite(entry){if(!this.reportedWrite){this.reportedWrite=true;this.onWrite()}if(!this.writeJournal)return;if(this.writeJournal.entries.length<1000)this.writeJournal.entries.push(entry);else this.writeJournal.truncated=true}
     async node(id) {
       const node = id ? await this.figma.getNodeByIdAsync(id.replace(/^(\d+)-(\d+)$/, '$1:$2')) : this.figma.currentPage.selection[0]
       if (!node) throw new Error('Select a node in Figma or provide an existing nodeId')
@@ -1698,7 +2165,46 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
       if(args.captureGeometry&&(bytes.length<24||bytes[0]!==137||bytes[1]!==80))throw Error('Comparison export did not return a PNG with dimensions')
       return {type:'image',mimeType:'image/png',data:this.figma.base64Encode(bytes),...(args.captureGeometry?{exportGeometry:{scale,width:dimension(16),height:dimension(20)}}:{}),...(inline?{name:`${node.name} (${node.width}x${node.height} at ${node.x},${node.y}).png`}:{})}
     }
-    async facade(images, assets) {
+    async verifyResult(result, args) {
+      const verify = args.verify
+      let target = verify.nodeIds ?? verify.nodeId
+      let layout
+      const writeState = args.readOnly ? 'read-only' : 'completed'
+      try {
+        if (verify.resultPath) {
+          target = result.value
+          for (const key of verify.resultPath.split('.').filter(key => key !== '$')) {
+            if (['__proto__','constructor','prototype'].includes(key)) throw Error('Invalid verify resultPath')
+            target = target?.[key]
+          }
+        }
+        if (Array.isArray(target) || verify.multiple) {
+          // Reserve space for the script result and files which share the bridge envelope.
+          const overhead = bytesOf(JSON.stringify([result.value ?? null,result.assets ?? []]))
+          const byteBudget = Math.max(0, Math.floor((23 * 1024 * 1024 - overhead - 128 * 1024) * .75))
+          return {...await scope.DshFigmaScreenshots.capture(this,target,verify,result.images,{inline:true,byteBudget}),writeState}
+        }
+        if (typeof target !== 'string' || !target) throw Error('verify resultPath did not resolve to a node ID')
+        const node = await this.node(target)
+        if (verify.layout) {
+          try { layout = scope.DshFigmaQuality.readLayout(node) }
+          catch (error) { layout = {state:'failed',error:String(error.message || error),layoutAcceptance:'not-established'} }
+        }
+        if (result.images.length >= 8) throw Error('Screenshot delivery limit reached')
+        const image = await this.screenshot(node,verify,true)
+        const imageBytes = [...result.images,image].reduce((sum,img)=>sum+scope.DshFigmaScreenshots.bytes(img),0)
+        if (imageBytes > 16 * 1024 * 1024) throw Error('Screenshot delivery byte limit reached')
+        result.images.push(image)
+        return {state:'image-returned',nodeId:target,visualAcceptance:'not-established',...(layout ? {layout} : {})}
+      } catch (error) {
+        const nodeId = typeof target === 'string' && target ? target : null
+        return {state:'failed',nodeId,error:String(error.message || error),writeState,visualAcceptance:'not-established',
+          ...(nodeId ? {reconcile:{tool:'get_screenshot',args:{nodeId,...scope.DshFigmaScreenshots.exportOptions(verify)}}} : {}),
+          ...(layout ? {layout} : {}),suggestedAction:'Retry verification only; do not replay the creation script.'}
+      }
+    }
+    async facade(images, assets, script) {
+      let pendingScreenshots = 0
       const runtime = this, figma = this.figma, cache = new WeakMap(), raws = new WeakMap()
       const components = new WeakMap(), placeholders = new Map()
       const {compileSelector, propertyValues} = scope.DshFigmaHelpers
@@ -1709,7 +2215,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
       // Dynamic-page Figma forbids the synchronous instance.mainComponent getter.
       // Prime the synchronous query helper from the public async API, scoped to loaded targets.
       async function hydrate(target) {
-        if (!isNode(target) || ['DOCUMENT','CODE_INSTANCE'].includes(target.type)) return
+        if (!needsQueryRelations || !isNode(target) || ['DOCUMENT','CODE_INSTANCE'].includes(target.type)) return
         const instances = [target, ...(target.findAll && target.findAllWithCriteria ? target.findAllWithCriteria({types:['INSTANCE']}) : [])].filter(node=>node.type==='INSTANCE')
         for (const instance of instances) if (typeof instance.getMainComponentAsync === 'function') components.set(instance, await instance.getMainComponentAsync())
       }
@@ -1717,6 +2223,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         if (components.has(node)) return components.get(node)
         try { return node.mainComponent } catch { throw new Error('Call await instance.getMainComponentAsync() or await page.loadAsync() before querying mainComponent') }
       }
+      const needsQueryRelations = !script || /\b(query|matches|values|tree|loadAsync)\b/.test(script)
       await hydrate(figma.currentPage)
       const unwrap = value => raws.get(value) || (Array.isArray(value) ? value.map(unwrap) : value)
       const set = (node, props) => {
@@ -1733,6 +2240,36 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         const result = items.map(wrap)
         const methods = {
           first:()=>result[0]??null, last:()=>result.at(-1)??null, toArray:()=>[...result],
+          slice:(start,end)=>queryResult(items.slice(start,end)),
+          moveTo:(parent,index)=>{
+            const dest=unwrap(parent)
+            scope.DshFigmaBuilder.checkMove(items,dest,index)
+            for(const [offset,node] of items.entries()){
+              if(index===undefined)wrap(dest).appendChild(wrap(node))
+              else wrap(dest).insertChild(index+offset,wrap(node))
+            }
+            return result
+          },
+          remove:()=>{
+            scope.DshFigmaBuilder.checkIndependent(items)
+            items.forEach(node=>wrap(node).remove())
+            return result
+          },
+          replace:factory=>{
+            scope.DshFigmaBuilder.checkIndependent(items)
+            if(items.length>1&&typeof factory!=='function')throw Error('Provide a replacement factory for multiple targets')
+            const replacements=items.map((node,i)=>unwrap(typeof factory==='function'?factory(wrap(node),i):factory))
+            scope.DshFigmaBuilder.checkIndependent([...items,...replacements])
+            items.forEach((node,i)=>scope.DshFigmaBuilder.checkMove([replacements[i]],node.parent))
+            items.forEach((node,i)=>{wrap(node.parent).insertChild(node.parent.children.indexOf(node),wrap(replacements[i]));wrap(node).remove()})
+            return queryResult(replacements)
+          },
+          screenshot:async(options={})=>{
+            scope.DshFigmaBuilder.checkCount(items.length,options.max)
+            const report=await scope.DshFigmaScreenshots.capture(runtime,items.map(node=>node.id),{contentsOnly:false,...options},images,{inline:true})
+            runtime.shotReports.push(report)
+            return report
+          },
           each:fn=>{result.forEach(fn);return result},
           filter:fn=>queryResult(items.filter((node,index)=>fn(wrap(node),index))),
           values:keys=>{if(!Array.isArray(keys)||keys.some(key=>typeof key!=='string'))throw new Error('values expects property names');return items.map(node=>Object.fromEntries(keys.map(key=>{const values=propertyValues(node,key,mainComponent);return [key,key.includes('*')?values.map(wrap):wrap(values[0])]})))},
@@ -1782,7 +2319,13 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
             if (key === 'matches' && isNode(target)) return selector => compileSelector(selector,mainComponent)(target)
             if (key === 'tree' && isNode(target)) return opts => tree(target,opts)
             if (key === 'placeholder' && isNode(target)) return placeholders.has(target.id)
-            if (key === 'screenshot' && target.exportAsync) return async opts => { if (images.length >= 4) throw new Error('Maximum four screenshots per operation'); images.push(await runtime.screenshot(target, opts, true)) }
+            if (key === 'screenshot' && target.exportAsync) return async opts => { if (images.length + pendingScreenshots >= 8) throw Error('Maximum eight inline screenshots per operation')
+              pendingScreenshots++
+              try {
+                const image = await runtime.screenshot(target,opts,true)
+                if ([...images,image].reduce((sum,img)=>sum+scope.DshFigmaScreenshots.bytes(img),0)>16*1024*1024) throw Error('Screenshot byte budget reached')
+                images.push(image)
+              } finally { pendingScreenshots-- } }
             if (key === 'findPlacement' && target.type === 'PAGE') return size => {
               if(target!==figma.currentPage)throw new Error('findPlacement requires the current page')
               if(!size||!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0)throw new Error('findPlacement requires positive finite dimensions')
@@ -1808,7 +2351,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
             const v = target[key]
             return typeof v === 'function' ? (...args) => {
               if(runtime.creationReceipt){const receipt=runtime.creationReceipt;if((String(key).startsWith('create')&&!['createFrame','createRectangle','createEllipse','createLine','createPolygon','createStar','createText','createVector','createSection','createComponent','createNodeFromSvg','createInstance'].includes(key))||isNode(target)&&!receipt.ids.has(target.id)&&/^(set|remove|resize|swap|apply|insert)/.test(String(key))||isNode(target)&&key==='appendChild'&&!receipt.ids.has(unwrap(args[0])?.id))receipt.unavailable='Script changes existing/dependent resources outside cleanup coverage'}
-              const out=v.apply(target,args.map(unwrap));if(runtime.creationReceipt&&(String(key).startsWith('create')||key==='clone')){if(out?.then)out.then(node=>scope.DshFigmaRecovery.created(runtime,node),()=>{});else scope.DshFigmaRecovery.created(runtime,out)}if(runtime.writeJournal){if(String(key).startsWith('create')&&isNode(out))runtime.recordWrite({created:[out.id],api:String(key)});else if(isNode(target)&&/^(set|append|insert|resize|remove|swap|apply)/.test(String(key)))runtime.recordWrite({updated:{nodeId:target.id,api:String(key)}})}
+              const out=v.apply(target,args.map(unwrap));if(runtime.creationReceipt&&(String(key).startsWith('create')||key==='clone')){if(out?.then)out.then(node=>scope.DshFigmaRecovery.created(runtime,node),()=>{});else scope.DshFigmaRecovery.created(runtime,out)}if(runtime.writeJournal||!runtime.reportedWrite){if(String(key).startsWith('create')&&isNode(out))runtime.recordWrite({created:[out.id],api:String(key)});else if(isNode(target)&&/^(set|append|insert|resize|remove|swap|apply)/.test(String(key)))runtime.recordWrite({updated:{nodeId:target.id,api:String(key)}})}
               if(out&&typeof out.then==='function')return out.then(async resolved=>{if(key==='getMainComponentAsync')components.set(target,resolved);await hydrate(key==='loadAsync'?target:resolved);return wrap(resolved)})
               if(key==='createInstance'&&target.type==='COMPONENT')components.set(out,target)
               if(key==='swapComponent')components.set(target,unwrap(args[0]))
@@ -1834,6 +2377,55 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
       }
       runtime.clearPlaceholders=()=>{placeholders.clear();progress()}
       runtime.motionHelpers={
+        async cloneBoardPage(id,name){
+          if(figma.editorType!=='figjam'||typeof name!=='string'||!name.trim())throw Error('Provide a FigJam page and a new page name')
+          const source=await figma.getNodeByIdAsync(id)
+          if(source?.type!=='PAGE')throw Error('Source must be a FigJam page')
+          await source.loadAsync()
+          const copy=wrap(source).clone();copy.name=name
+          const bySource=new Map(),connectors=[]
+          function match(original,duplicate){
+            if(!duplicate||original.type!==duplicate.type)throw Error('Cloned structure mismatch; inspect FigJam page '+copy.id)
+            bySource.set(original.id,duplicate.id)
+            if(original.type==='CONNECTOR')connectors.push([original,duplicate])
+            const children=original.children??[],copies=duplicate.children??[]
+            if(children.length!==copies.length)throw Error('Cloned child count mismatch; inspect FigJam page '+copy.id)
+            children.forEach((child,i)=>match(child,copies[i]))
+          }
+          match(source,copy)
+          let attachedEnds=0
+          for(const [before,after] of connectors)for(const field of ['connectorStart','connectorEnd']){
+            const endpoint=before[field],sourceId=endpoint?.endpointNodeId
+            if(!sourceId)continue
+            const expected=bySource.get(sourceId)
+            if(!expected)throw Error('Connector endpoint outside the source page; inspect FigJam page '+copy.id)
+            if(after[field]?.endpointNodeId!==expected)after[field]={...endpoint,endpointNodeId:expected}
+            if(after[field]?.endpointNodeId!==expected)throw Error('Could not verify connector '+after.id+' on page '+copy.id)
+            attachedEnds++
+          }
+          return {pageId:copy.id,sourcePageId:id,sourceChildren:source.children.length,copiedChildren:copy.children.length,connectors:connectors.length,verifiedAttachedEnds:attachedEnds}
+        },
+        async editSlide(id,{name,notes,clone=false}={}){
+          if(figma.editorType!=='slides')throw Error('Requires an open Slides file')
+          const source=await figma.getNodeByIdAsync(id)
+          if(source?.type!=='SLIDE')throw Error('Target must be a slide')
+          if(notes!==undefined&&(typeof notes!=='string'||typeof source.speakerNotes!=='string'))throw Error('Native speaker notes are unavailable or the supplied value is invalid')
+          if(name!==undefined&&typeof name!=='string')throw Error('Provide a slide name')
+          const slide=clone?wrap(source).clone():wrap(source)
+          if(name!==undefined)slide.name=name
+          if(notes!==undefined)slide.speakerNotes=notes
+          return {slideId:slide.id,sourceId:id,name:slide.name,...(notes!==undefined?{notes:slide.speakerNotes}:{})}
+        },
+        setPose(node,patch){
+          const current=node.transform3d
+          if(!current||current.type==='FREEFORM')throw Error('A readable fixed-order 3D pose is required; preserve the existing transform')
+          const allowed=['translateZ','rotateX','rotateY','rotateZ','backfaceVisible','visible']
+          for(const [key,value] of Object.entries(patch)){
+            if(!allowed.includes(key)||(['visible','backfaceVisible'].includes(key)?typeof value!=='boolean':!Number.isFinite(value)))throw Error('Invalid 3D pose field '+key)
+          }
+          node.transform3d={translateZ:0,rotateX:0,rotateY:0,rotateZ:0,...current,...patch,type:'FIXED_ORDER'}
+          return node.transform3d
+        },
         // Native collections are read-only. Replacement is explicit and reports
         // the new binding ID; only the final application can keep its ordering.
         updateAnimationStyle(node, applicationId, definitionId, configuration) {
@@ -1868,7 +2460,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
     async run(method, args = {}, execution = {}) {
       if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Arguments must be an object')
       const started=now()
-      this.writeJournal=args.journal===true?{coverage:'observed-node-proxy-writes-only; excludes variables, indirect effects and native helper internals',complete:false,entries:[]}:null;this.taskPageId=args.taskPageId;this.scriptEntered=false;this.mutationEntered=false;this.pageSwitches=0;this.clearPlaceholders=null
+      this.writeJournal=args.journal===true?{coverage:'observed-node-proxy-writes-only; excludes variables, indirect effects and native helper internals',complete:false,entries:[]}:null;this.shotReports=[];this.reportedWrite=false;this.taskPageId=args.taskPageId;this.scriptEntered=false;this.mutationEntered=false;this.pageSwitches=0;this.clearPlaceholders=null
       this.metrics={runtimeMs:0,exportMs:0,serializationMs:0,nodeCount:0,imageCount:0,images:[],valueBytes:0}
       this.readOptions={};this.snapshotBudget=null
       try{
@@ -1886,14 +2478,8 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         const result=await this.execute(method,args)
         if(method==='use_figma'){
           result.verification={state:result.images.length?'image-returned':'not-requested',visualAcceptance:'not-established'}
-          if(args.verify){
-            let verifyId=args.verify.nodeId,layoutReport
-            try{if(args.verify.resultPath){let resolved=result.value;for(const key of args.verify.resultPath.split('.').filter(k=>k!=='$')){if(['__proto__','constructor','prototype'].includes(key))throw Error('Invalid verify resultPath');resolved=resolved?.[key]}if(typeof resolved!=='string'||!resolved)throw Error('verify resultPath did not resolve to a node ID');verifyId=resolved}
-              const target=await this.node(verifyId);if(args.verify.layout){try{layoutReport=scope.DshFigmaQuality.readLayout(target)}catch(error){layoutReport={state:'failed',error:String(error.message??error),layoutAcceptance:'not-established',suggestedAction:'Read required properties of this target; do not replay drawing.'}}}
-              if(result.images.length>=4)throw Error('Screenshot limit reached; request get_screenshot separately');result.images.push(await this.screenshot(target,args.verify,true));result.verification={state:'image-returned',nodeId:target.id,visualAcceptance:'not-established'}}
-            catch(error){result.verification={state:'failed',nodeId:verifyId??null,error:String(error.message??error),writeState:args.readOnly?'read-only':'completed',...(verifyId?{reconcile:{tool:'get_screenshot',args:{nodeId:verifyId,...(args.verify.scale?{scale:args.verify.scale}:{})}}}:{}),suggestedAction:'Retry verification only; do not replay the creation script.'}}
-            if(layoutReport)result.verification.layout=layoutReport
-          }
+          if(this.shotReports.length)result.verification=this.shotReports.length===1?this.shotReports[0]:{state:this.shotReports.every(report=>report.state==='image-returned')?'image-returned':'partial',batches:this.shotReports,visualAcceptance:'not-established'}
+          if(args.verify)result.verification=await this.verifyResult(result,args)
         }
         const serializeStart=now()
         result.value=jsonValue(result.value)??null
@@ -1921,7 +2507,10 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         const nativeMessage=String(cause&&cause.message||cause)
         const error=new Error(/createCodeLayer.*(?:not a function|undefined)/.test(nativeMessage)&&typeof this.figma.createCodeLayer!=='function'?'FIGMA_CODE_LAYER_UNAVAILABLE: This editor does not expose local Code Layer creation. '+nativeMessage:nativeMessage)
         error.safeToRetryWithoutCanvasRead=method==='use_figma'?args.readOnly===true||!this.scriptEntered:method==='rollback'?!this.mutationEntered:['batch_edit','generate_diagram','generate_deck','apply_shader','import_dom_snapshot','create_variables','add_variable_modes','set_design_reference','clear_design_reference'].includes(method)&&!this.mutationEntered
-        if(method==='use_figma'&&args.readOnly)error.executionState='read-only'
+        if(method==='use_figma'&&args.readOnly||method==='get_libraries'){
+          error.executionState='read-only'
+          error.safeToRetryWithoutCanvasRead=true
+        }
         if(this.creationReceipt){try{error.cleanup=await scope.DshFigmaRecovery.failed(this)}catch{this.creationReceipt.dispose?.();error.cleanup={available:false,reason:'Cleanup evidence unavailable'}}}
         if(this.writeJournal)error.journal={...this.writeJournal,failedAt:{stack:String(cause.stack??'').split('\n').slice(0,3).join('\n')}}
         for(const key of ['journal','affected','failureClass'])if(cause?.[key]&&method!=='use_figma')error[key]=cause[key]
@@ -1941,13 +2530,18 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         case 'use_figma': {
           if(args.readOnly){this.scriptEntered=true;value=await scope.DshFigmaReadonly.execute(f,args.readOnlyProgram);break}
           if (typeof args.code !== 'string' || !args.code.trim() || args.code.length > 150000) throw new Error('Provide a script of 1–150000 characters')
-          const run = new Function('figma', 'dsh', '"use strict"; return (async () => {\n' + args.code + '\n})()')
+          const run = new Function('figma', 'dsh', '$fig', '"use strict"; return (async () => {\n' + args.code + '\n})()')
           // The local plugin shares the user's editor. Preserve its page and
           // selection; only an explicit script request may switch pages.
           assets=[]
-          const facade=await this.facade(images,assets)
+          const facade=await this.facade(images,assets,args.code)
+          const builder=(args.builder||/\$fig\b/.test(args.code)) ? scope.DshFigmaBuilder.create(facade,async(ids,opts)=>{
+            const report=await scope.DshFigmaScreenshots.capture(this,ids,{contentsOnly:false,...opts},images,{inline:true})
+            this.shotReports.push(report)
+          },scope.DshFigmaBuilderResources.create(facade)) : null
           this.scriptEntered=true
-          value = await run(facade, { ...this.motionHelpers, color(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex); if (!m) throw new Error('Use a six-digit hex color'); const n = parseInt(m[1],16); return { r: ((n>>16)&255)/255, g: ((n>>8)&255)/255, b: (n&255)/255 } } })
+          value = await run(facade, { ...this.motionHelpers, color(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex); if (!m) throw new Error('Use a six-digit hex color'); const n = parseInt(m[1],16); return { r: ((n>>16)&255)/255, g: ((n>>8)&255)/255, b: (n&255)/255 } } },builder)
+          if(builder){const built=await builder.done();if(value===undefined)value=built}
           f.commitUndo(); break
         }
         case 'get_selection': value = { page: this.snapshot(f.currentPage, 0), selection: f.currentPage.selection.map(n => this.snapshot(n, 0)) }; break
@@ -1963,7 +2557,12 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
           else value={pages:f.root.children.map(p=>({id:p.id,name:p.name,type:p.type})),currentPage:this.snapshot(f.currentPage,depth)}
           break
         }
-        case 'get_screenshot': { const node = await this.node(args.nodeId); images.push(await this.screenshot(node,args)); value = { id: node.id, name: node.name, originalWidth:node.width,originalHeight:node.height,...this.metrics.images.at(-1) }; break }
+        case 'get_screenshot': {
+          if (args.nodeIds !== undefined || args.selection === 'all') {
+            value = await scope.DshFigmaScreenshots.capture(this,args.nodeIds ?? f.currentPage.selection.map(n=>n.id),args,images)
+            break
+          }
+          const node = await this.node(args.nodeId); images.push(await this.screenshot(node,args)); value = { id: node.id, name: node.name, originalWidth:node.width,originalHeight:node.height,...this.metrics.images.at(-1),...(args.layout?{layout:scope.DshFigmaQuality.readLayout(node)}:{}) }; break }
         case 'get_design_context':
         case 'get_figjam': {
           const node = await this.node(args.nodeId); value = { node: this.snapshot(node, depth), source: 'local-plugin-api', codeGeneration: 'Adapt structure and CSS to the project; no cloud code generation was called.' }
@@ -1995,7 +2594,7 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
           if(modeIds){const available=new Set(collections.filter(c=>!collectionIds||collectionIds.has(c.id)).flatMap(c=>c.modes.map(mode=>mode.modeId)));if([...modeIds].some(id=>!available.has(id)))throw new Error('modeIds contains an unknown mode')}
           value={collections:collections.filter(c=>!active||relevant.has(c.id)||collectionIds?.has(c.id)).map(c=>({id:c.id,name:c.name,...this.collectionCapability(c),modes:modeIds?c.modes.filter(mode=>modeIds.has(mode.modeId)):c.modes,defaultModeId:c.defaultModeId,...(args.profile==='summary'?{}:{variableIds:active?page.items.filter(v=>v.variableCollectionId===c.id).map(v=>v.id):c.variableIds,...(active?{variableIdsScope:'returned-page'}:{})})})),variables:page.items.map(v=>args.profile==='summary'?{id:v.id,name:v.name,resolvedType:v.resolvedType,variableCollectionId:v.variableCollectionId}:{id:v.id,key:v.key,name:v.name,resolvedType:v.resolvedType,valuesByMode:modeIds?Object.fromEntries(Object.entries(v.valuesByMode).filter(([id])=>modeIds.has(id))):v.valuesByMode,scopes:v.scopes,description:v.description,variableCollectionId:v.variableCollectionId}),...(active?{pagination:page.pagination,coverage:{source:'local-file',collections:'returned-variable-page-and-requested-collections',variables:'filtered-variable-page',localCollectionCount:collections.length,emptyLocalCollectionCount:collections.filter(c=>c.variableIds.length===0).length,collectionInventoryComplete:false,libraryCollectionsIncluded:false}}:{})};break
         }
-        case 'get_libraries': value = { variableCollections: await f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
+        case 'get_libraries': value = { variableCollections: await scope.DshFigmaCapabilities.boundedRead(()=>f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(),'Team library catalog',12000), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
         case 'search_design_system': {
           if(args.includeLibraryKeys!==undefined&&(!Array.isArray(args.includeLibraryKeys)||args.includeLibraryKeys.length))throw new Error('Cloud library search is unavailable locally; use get_libraries and import known published keys')
           if(args.queries!==undefined){
@@ -2096,19 +2695,44 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
 /* Generated entry is built by scripts/check.mjs from runtime.js and this file. */
 const companionVersion = globalThis.DSH_FIGMA_BOOTSTRAP?.version || globalThis.DSH_FIGMA_VERSION || null
 figma.showUI(__html__, { width: 300, height: 210, themeColors: true, ...(companionVersion?{title:'DSH to Figma · '+companionVersion}:{}) })
-const runtime = new globalThis.DshFigmaRuntime(figma, {onProgress: nodes => figma.ui.postMessage({type:'progress',nodes})})
+let operationId = null
+const runtime = new globalThis.DshFigmaRuntime(figma, {
+  onProgress: nodes => figma.ui.postMessage({type:'progress',id:operationId,nodes}),
+  onWrite: () => figma.ui.postMessage({type:'canvas-write',id:operationId}),
+  onCapture: progress => figma.ui.postMessage({type:'capture-progress',id:operationId,...progress}),
+})
 let busy = false, referenceWork = null, referenceSerial = 0
 const referenceSummary = () => globalThis.DshFigmaReference.summary(globalThis.DshFigmaReference.stored(figma))
 const notifyReference = reference => figma.ui.postMessage({type:'reference-changed',reference:globalThis.DshFigmaReference.summary(reference),referenceSerial})
 figma.ui.onmessage = async message => {
   if (message.type === 'resize') {
-    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(520, Math.round(message.height))))
+    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(640, Math.round(message.height))))
     return
   }
   if (message.type === 'describe') {
-    let capabilities
-    try { capabilities = await globalThis.DshFigmaCapabilities.probe(figma) } catch {} // Discovery must not prevent pairing.
-    figma.ui.postMessage({ type: 'document', name: figma.root.name, editorType: figma.editorType, fileKey: figma.fileKey || null, featureVersion: 7, designReference:referenceSummary(), referenceSerial, capabilities, companionVersion, connection: globalThis.DSH_FIGMA_BOOTSTRAP || null })
+    // Library and shader discovery may need the network. Probe explicitly via get_capabilities.
+    figma.ui.postMessage({ type: 'document', name: figma.root.name, editorType: figma.editorType, fileKey: figma.fileKey || null, featureVersion: 8, designReference:referenceSummary(), referenceSerial, companionVersion, connection: globalThis.DSH_FIGMA_BOOTSTRAP || null })
+    return
+  }
+  if (message.type === 'panel-capture') {
+    if (busy || referenceWork) {
+      figma.ui.postMessage({type:'panel-capture-result',id:message.id,ok:false,error:'请等待当前操作完成。'})
+      return
+    }
+    operationId = message.id
+    referenceWork = (async () => {
+      try {
+        const args = Array.isArray(message.nodeIds) ? {nodeIds:message.nodeIds} : {selection:'all'}
+        for (const key of ['quality','scale','maxDimension','contentsOnly']) {
+          if (message.options?.[key] !== undefined) args[key] = message.options[key]
+        }
+        const result = await runtime.run('get_screenshot',args)
+        figma.ui.postMessage({type:'panel-capture-result',id:message.id,ok:true,result})
+      } catch (error) {
+        figma.ui.postMessage({type:'panel-capture-result',id:message.id,ok:false,error:String(error.message || error)})
+      }
+    })()
+    try { await referenceWork } finally { referenceWork = null; operationId = null }
     return
   }
   if (message.type === 'reference') {
@@ -2128,8 +2752,9 @@ figma.ui.onmessage = async message => {
   if (message.type !== 'execute') return
   if(referenceWork)await referenceWork
   if (busy) { figma.ui.postMessage({ type: 'result', id: message.id, ok: false, error: 'An operation is already running', safeToRetryWithoutCanvasRead:true }); return }
+  operationId = message.id
   busy = true
   try { const result = await runtime.run(message.method, message.args,{operationId:message.id}); if(['get_design_reference','set_design_reference','clear_design_reference'].includes(message.method))result.referenceSerial=++referenceSerial; figma.ui.postMessage({ type: 'result', id: message.id, ok: true, result }); if(['get_design_reference','set_design_reference','clear_design_reference'].includes(message.method))notifyReference(result.value.reference) }
   catch (error) { figma.ui.postMessage({ type: 'result', id: message.id, ok: false, error: String(error && error.message || error), safeToRetryWithoutCanvasRead: error?.safeToRetryWithoutCanvasRead === true, executionState:error?.executionState,cleanup:error?.cleanup,batchResult:error?.batchResult,createdNodeIds:error?.createdNodeIds,journal:error?.journal,affected:error?.affected,failureClass:error?.failureClass }) }
-  finally { busy = false }
+  finally { busy = false; operationId = null }
 }

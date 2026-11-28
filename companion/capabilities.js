@@ -6,7 +6,7 @@
   const available = reason => status('available', reason)
   const message = error => String(error?.message || error).slice(0, 300)
   const failure = error => status(/not (?:a )?supported|not available|not enabled|no such property/i.test(message(error)) ? 'unavailable' : 'unknown', message(error))
-  const motionFields = ['reactions', 'motion', 'manualKeyframeTracks', 'animationStyles', 'timelines', 'animations']
+  const motionFields = ['reactions', 'motion', 'manualKeyframeTracks', 'animationStyles', 'timelines', 'animations','transform3d','transformOrigin','scene3d']
   const bytes = value => {
     const text = JSON.stringify(value)
     return unescape(encodeURIComponent(text)).length
@@ -26,11 +26,17 @@
     if (/not (?:a )?supported|not available|not enabled|no such property/i.test(text)) return unavailable(label + ' API is unavailable in this editor or file')
     return unknown(label + ' read could not be verified; retry after checking editor and file access')
   }
+  async function boundedRead(start,label,ms=5000) {
+    let timer
+    try {
+      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(label+' timed out in the current file'),{failureClass:'read-timeout'})),ms)})])
+    } finally { clearTimeout(timer) }
+  }
   async function listProbe(object, method, label) {
     try {
       if (typeof object?.[method] !== 'function') return unavailable(label + ' list API is not exposed')
       // One native read, no item iteration, import, or recursive discovery.
-      const value = await object[method]()
+      const value = await boundedRead(()=>object[method](),label)
       return Array.isArray(value) ? available(label + ' list read succeeded with current permissions; resource metadata omitted, imports and writes unverified') : unknown(label + ' returned an unexpected list response')
     } catch (error) { return nativeFailure(error,label) }
   }
@@ -79,7 +85,7 @@
       const api = figma.motion
       if (typeof api?.figmaAnimationStyles !== 'function') features.animationDefinitions = unavailable('figma.motion.figmaAnimationStyles is not exposed')
       else {
-        definitions = await api.figmaAnimationStyles()
+        definitions = await boundedRead(()=>api.figmaAnimationStyles(),'Animation definitions')
         if (!Array.isArray(definitions)) throw new Error('Unexpected animation definition response')
         features.animationDefinitions = available('Animation definitions read successfully')
       }
@@ -90,7 +96,7 @@
     try {
       if (typeof figma.getLocalCustomAnimationStylesAsync !== 'function') features.customAnimationStyles = unavailable('Async custom animation style API is not exposed')
       else {
-        const styles = await figma.getLocalCustomAnimationStylesAsync()
+        const styles = await boundedRead(()=>figma.getLocalCustomAnimationStylesAsync(),'Local styles')
         if (!Array.isArray(styles)) throw new Error('Unexpected custom animation style response')
         features.customAnimationStyles = available('Local custom animation styles read successfully')
       }
@@ -108,6 +114,12 @@
     }
     features.variableCreation=typeof figma.variables?.createVariable==='function'?available('Variable constructor exposed; collection permission and mode quota unknown'):unavailable('Variable constructor not exposed')
     try { features.codeLayerCreation=typeof figma.createCodeLayer==='function'?available('Code Layer constructor exposed; signature and writes unverified'):unavailable('Local Code Layer constructor is not exposed') } catch { features.codeLayerCreation=unknown('Code Layer constructor exposure could not be checked') }
+    for(const key of ['transform3d','transformOrigin','scene3d']){
+      features[key]=sample?read(sample,key).capability:unknown('Select a scene node to inspect this field')
+    }
+    features.figjamPages=constructors(figma,'figjam',['createPage'])
+    features.svgComponents=typeof figma.createComponentFromNode==='function'?available('Native SVG root conversion exposed; write unverified'):unavailable('Component conversion is not exposed')
+    features.slots=sample?.type==='COMPONENT'?(typeof sample.createSlot==='function'?available('Native slot creation exposed'):unavailable('Slot constructor not exposed on component')):unknown('Pass a component ID to inspect slot creation')
     features.nativeVideoExport = nativeVideo(figma,requestedNode)
     features.shaderCatalog = await listProbe(figma,'listAvailableShaders','Shader catalog')
     try {
@@ -145,5 +157,5 @@
     if (result.truncated) result.continuation = {nodeId:node.id, fields:result.omittedFields, maxBytes:Math.min(2097152, maxBytes * 2), hint:'Request omitted fields separately, increase maxBytes, or inspect named tracks with use_figma. No omitted field was returned.'}
     return result
   }
-  scope.DshFigmaCapabilities = {probe, motionContext}
+  scope.DshFigmaCapabilities = {probe, motionContext, boundedRead}
 })(globalThis)

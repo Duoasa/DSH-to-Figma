@@ -24,11 +24,11 @@ export async function fixtureRuntime(){
     variables:{getLocalVariableCollectionsAsync:async()=>[{id:'collection1',name:'Theme',modes:[{modeId:'light',name:'Light'}],defaultModeId:'light',variableIds:['VariableID:1']}],getLocalVariablesAsync:async()=>vars},
     teamLibrary:{getAvailableLibraryVariableCollectionsAsync:async()=>[]},getLocalPaintStylesAsync:async()=>[{id:'paint:1',name:'Surface',type:'PAINT'}],getLocalTextStylesAsync:async()=>[],getLocalEffectStylesAsync:async()=>[],getLocalGridStylesAsync:async()=>[],
     createImage:bytes=>({hash:'imagehash',getSizeAsync:async()=>({width:320,height:200})}),getImageByHash:()=>({getBytesAsync:async()=>new Uint8Array(PNG)}),createNodeFromSvg:()=>new Node('FRAME')}
-  const context=vm.createContext({Uint8Array,Promise,Buffer,console,setTimeout,clearTimeout})
+  const context=vm.createContext({setTimeout,clearTimeout,Uint8Array,Promise,Buffer,console,setTimeout,clearTimeout})
   vm.runInContext(await readFile(new URL('../companion/helpers.js',import.meta.url),'utf8'),context)
   vm.runInContext(await readFile(new URL('../companion/capabilities.js',import.meta.url),'utf8'),context)
   vm.runInContext(await readFile(new URL('../companion/runtime.js',import.meta.url),'utf8'),context)
-  for(const name of ['context','media','authoring','operations','reference','icons','quality','recovery','readonly'])vm.runInContext(await readFile(new URL('../companion/'+name+'.js',import.meta.url),'utf8'),context)
+  for(const name of ['context','media','authoring','operations','reference','icons','quality','screenshots','builder-resources','builder','recovery','readonly'])vm.runInContext(await readFile(new URL('../companion/'+name+'.js',import.meta.url),'utf8'),context)
   const runtime=new context.DshFigmaRuntime(figma)
   return {runtime,figma,page,nodes,fonts,get undo(){return undo}}
 }

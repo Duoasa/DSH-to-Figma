@@ -10,3 +10,8 @@
 For native SwiftUI, map reusable Figma components into Views and state, typography into actual platform styles/custom fonts, and auto layout into stacks, grids and alignment. Assess dynamic type and safe areas. Do not assume a Figma pixel-perfect fixed frame is the desired behavior on every device.
 
 Existing local component-to-code links use node plugin data. `project_mappings` is a separate workspace store with explicit identities, source-existence checks and revisions. Neither publishes Code Connect. Use `design_diff` for explicit, complete semantic baselines when tracking design changes across implementation work; reject incomplete captures and changed collection policies. See [local workflows](local-workflows.md).
+
+
+For SwiftUI, index local `.swift` source views, resolve the real view and its inputs, and render at the target dimensions with the app's fonts and color scheme. Compare that render with get_screenshot. When bringing a SwiftUI view into Figma, retain the source view identity in the component mapping and draw editable views using the measured stack alignment, spacing and assets. Test the intended content-size behavior. Inspect the generated app's render after translating from Figma.
+
+For a local parserless React Code Connect file use project_mappings with action code_connect_template, sourcePath, exportName, componentUrl and properties. Each property needs the exact Figma name, its type, and the matching source prop. Provide exhaustive values for VARIANT, and map a SLOT to children. Read the component's property definitions and actual source declarations first. The tool creates a sibling ComponentName.figma.ts and returns its path. It preserves an existing template; edit that file explicitly for later changes.

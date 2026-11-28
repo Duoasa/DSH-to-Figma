@@ -119,7 +119,7 @@
     if(method==='get_shaders'){
       requireApi(f,['listAvailableShaders']);const offset=integer(args.offset??0,0,100000,'offset'),limit=integer(args.limit??50,1,100,'limit')
       const ids=args.shaderIds===undefined?null:new Set(array(args.shaderIds,100,'shaderIds',1).map(x=>text(x,200,'shaderId')))
-      const all=await f.listAvailableShaders();if(!Array.isArray(all))fail('Invalid shader catalog from editor')
+      const all=await scope.DshFigmaCapabilities.boundedRead(()=>f.listAvailableShaders(),'Shader catalog');if(!Array.isArray(all))fail('Invalid shader catalog from editor')
       const selected=all.filter(s=>!ids||ids.has(s.id)),page=selected.slice(offset,offset+limit),rows=[];let total=0
       for(const s of page){const item={id:s.id,name:s.name,type:s.type,imported:s.imported,...(ids?{propertyDefinitions:s.propertyDefinitions??null}:{})};const size=bytes(item);if(total+size>65536)break;total+=size;rows.push(item)}
       if(page.length&&!rows.length)fail('Shader metadata exceeds budget; inspect selected definitions with use_figma')
@@ -147,11 +147,33 @@
       const next=current.slice(),old=next[index],same=old?.type==='SHADER'&&old.id===shaderId
       const value={...(same?old:{}),type:'SHADER',id:shaderId,visible:same?old.visible!==false:true,properties:{...(same?old.properties:{}),...props}}
       next.splice(index,index<next.length?1:0,value);writeAttempted=true;runtime.mutationEntered=true;node[slot]=next;f.commitUndo?.()
-      return {mutatedNodeIds:[node.id],shaderId,slot,index,importedResource:imported}
+      const applied=node[slot]?.[index]
+      return {mutatedNodeIds:[node.id],shaderId,slot,index,importedResource:imported,readback:applied?.type==='SHADER'?{id:applied.id,properties:applied.properties??{}}:null}
     }catch(e){if(importAttempted||writeAttempted){const out=new Error(String(e?.message||e)+(importAttempted?'; shader '+shaderId+(imported?' was imported':' import was attempted')+'. Inspect the file resource before retrying.':'')+(writeAttempted?'; target write attempted for node '+node.id+'. Inspect its '+slot+' before retrying.':''));out.safeToRetryWithoutCanvasRead=false;out.mutatedNodeIds=writeAttempted?[node.id]:[];out.importedShaderIds=imported?[shaderId]:[];throw out}throw e}
   }
   const cssKeys=new Set(['backgroundColor','color','fontFamily','fontStyle','fontSize','fontWeight','textAlign','lineHeight','opacity','borderRadius','borderColor','borderWidth','overflow','display','position','boxSizing'])
   const cssNumber=(v,min,max,key)=>number(typeof v==='string'&&/^-?[\d.]+px$/.test(v)?parseFloat(v):v,min,max,key)
+  function snapshotAsset(value){
+    if(!value)return null
+    if(bytes(value)>410000)fail('DOM asset exceeds the capture budget')
+    if(value.kind==='png'){
+      if(!['FILL','FIT'].includes(value.scaleMode)||typeof value.data!=='string'||!value.data.startsWith('iVBORw0KGgo')||!/^[a-z0-9+/]+=*$/i.test(value.data))fail('Invalid DOM PNG')
+      return value
+    }
+    if(value.kind!=='svg'||value.tree?.tag!=='svg')fail('Invalid DOM SVG')
+    let count=0
+    const allowedTags=new Set(['svg','g','path','rect','circle','ellipse','line','polygon','polyline'])
+    const allowedAttributes=new Set(['viewBox','width','height','d','x','y','x1','y1','x2','y2','cx','cy','r','rx','ry','points','transform','fill','stroke','stroke-width','stroke-linecap','stroke-linejoin','fill-rule','fill-opacity','stroke-opacity','opacity'])
+    function serialize(n){
+      if(++count>256||!allowedTags.has(n?.tag)||!Array.isArray(n.children))fail('Unsupported DOM vector')
+      const attrs=Object.entries(n.attrs).map(([key,value])=>{
+        if(!allowedAttributes.has(key)||typeof value!=='string'||/[<>&"']|url\s*\(/i.test(value))fail('Invalid DOM vector attribute')
+        return ' '+key+'="'+value+'"'
+      })
+      return '<'+n.tag+attrs.join('')+'>'+n.children.map(serialize).join('')+'</'+n.tag+'>'
+    }
+    return {kind:'svg',svg:serialize(value.tree)}
+  }
   function prepareDom(snapshot) {
     object(snapshot,'snapshot');const width=number(snapshot.width,1,30000,'snapshot.width'),height=number(snapshot.height,1,30000,'snapshot.height'),warnings=[];let count=0,totalText=0
     function read(n,path){object(n,path);if(++count>500)fail('DOM snapshot exceeds 500 nodes');const b=object(n.bounds,path+'.bounds'),s=object(n.styles??{},path+'.styles');const bounds={x:number(b.x,-100000,100000,'x'),y:number(b.y,-100000,100000,'y'),width:number(b.width,.01,30000,'width'),height:number(b.height,.01,30000,'height')}
@@ -163,22 +185,44 @@
       if(styles.textAlign!==undefined&&!['left','center','right','justify'].includes(styles.textAlign))fail('Unsupported textAlign')
       for(const key of ['fontFamily','fontStyle'])if(styles[key]!==undefined)text(styles[key],100,key)
       if(styles.fontWeight!==undefined&&!['normal','400',400].includes(styles.fontWeight)&&!styles.fontStyle)warnings.push({path,property:'fontWeight',reason:'provide-exact-fontStyle-to-preserve-weight'})
-      if(['img','video','canvas','iframe','svg'].includes(tag.toLowerCase()))warnings.push({path,tag,reason:'asset-not-imported; box-only'})
-      return {name:text(n.key??tag,200,'node key'),tag,bounds,styles,text:chars,children:array(n.children??[],500,'children').map((c,i)=>read(c,path+'.children['+i+']'))}
+      const asset=snapshotAsset(n.asset)
+      if(!asset&&['img','video','canvas','iframe','svg'].includes(tag.toLowerCase()))warnings.push({path,tag,reason:'asset-not-imported; box-only'})
+      return {name:text(n.key??tag,200,'node key'),tag,bounds,styles,asset,text:chars,children:array(n.children??[],500,'children').map((c,i)=>read(c,path+'.children['+i+']'))}
     }
-    return {width,height,name:text(snapshot.name??'DOM snapshot',200,'snapshot.name'),children:array(snapshot.children,500,'children').map((n,i)=>read(n,'children['+i+']')),warnings,count}
+    return {width,height,background:snapshot.backgroundColor?color(snapshot.backgroundColor):null,name:text(snapshot.name??'DOM snapshot',200,'snapshot.name'),children:array(snapshot.children,500,'children').map((n,i)=>read(n,'children['+i+']')),warnings,count}
   }
   async function dom(runtime,args){
     const f=runtime.figma;writable(f);editor(f,'figma');requireApi(f,['createFrame','createText']);const data=prepareDom(args.snapshot),pos=origin(f,args.origin),fonts=new Map(),resolved=new Map(),warnings=data.warnings.slice(),fontPolicy=args.fontPolicy??'fallback'
     if(!['strict','fallback'].includes(fontPolicy))fail('fontPolicy must be strict or fallback')
     const collect=n=>{if(n.text!==null){const font={family:n.styles.fontFamily??'Inter',style:n.styles.fontStyle??'Regular'};fonts.set(JSON.stringify(font),font)}n.children.forEach(collect)};data.children.forEach(collect);for(const [key,font] of fonts){try{await loadFont(f,font);resolved.set(key,font)}catch(error){if(fontPolicy==='strict')throw error;const fallback={family:'Inter',style:'Regular'};await loadFont(f,fallback);resolved.set(key,fallback);warnings.push({reason:'font-substituted',requested:font,used:fallback})}}
     const created=[]
-    try{runtime.mutationEntered=true;const root=f.createFrame();created.push(root.id);root.name=data.name;root.resize(data.width,data.height);root.x=pos.x;root.y=pos.y;root.fills=[]
-      function build(spec,parent){const n=f.createFrame();created.push(n.id);parent.appendChild(n);n.name=spec.name;n.resize(spec.bounds.width,spec.bounds.height);n.x=spec.bounds.x;n.y=spec.bounds.y;const s=spec.styles;n.fills=s.backgroundColor?[paint(s.backgroundColor)]:[];if(s.opacity!==undefined)n.opacity=s.opacity;if(s.borderRadius!==undefined)n.cornerRadius=s.borderRadius;if(s.borderWidth>0){n.strokeWeight=s.borderWidth;n.strokeAlign='INSIDE';n.strokes=[paint(s.borderColor??color('#000000'))]}n.clipsContent=s.overflow==='hidden'||s.overflow==='clip';if(s.display==='none')n.visible=false
+    try{runtime.mutationEntered=true;const root=f.createFrame();created.push(root.id);root.name=data.name;root.resize(data.width,data.height);root.x=pos.x;root.y=pos.y;root.fills=data.background?[paint(data.background)]:[]
+      function build(spec,parent){
+        if(spec.asset?.kind==='svg'){
+          const vector=f.createNodeFromSvg(spec.asset.svg);created.push(vector.id);parent.appendChild(vector)
+          vector.name=spec.name;vector.resize(spec.bounds.width,spec.bounds.height);vector.x=spec.bounds.x;vector.y=spec.bounds.y
+          return
+        }
+        const n=f.createFrame();created.push(n.id);parent.appendChild(n);n.name=spec.name;n.resize(spec.bounds.width,spec.bounds.height);n.x=spec.bounds.x;n.y=spec.bounds.y;const s=spec.styles;n.fills=s.backgroundColor?[paint(s.backgroundColor)]:[];if(s.opacity!==undefined)n.opacity=s.opacity;if(s.borderRadius!==undefined)n.cornerRadius=s.borderRadius;if(s.borderWidth>0){n.strokeWeight=s.borderWidth;n.strokeAlign='INSIDE';n.strokes=[paint(s.borderColor??color('#000000'))]}n.clipsContent=s.overflow==='hidden'||s.overflow==='clip';if(s.display==='none')n.visible=false
+        if(spec.asset?.kind==='png'){const image=f.createImage(f.base64Decode(spec.asset.data));n.fills=[...n.fills,{type:'IMAGE',imageHash:image.hash,scaleMode:spec.asset.scaleMode}]}
         if(spec.text!==null){const t=f.createText();created.push(t.id);n.appendChild(t);t.name='Text';t.fontName=resolved.get(JSON.stringify({family:s.fontFamily??'Inter',style:s.fontStyle??'Regular'}));t.fontSize=s.fontSize??16;t.characters=spec.text;t.fills=[paint(s.color??color('#000000'))];t.textAlignHorizontal=({left:'LEFT',center:'CENTER',right:'RIGHT',justify:'JUSTIFIED'})[s.textAlign??'left'];if(typeof s.lineHeight==='number')t.lineHeight={unit:'PIXELS',value:s.lineHeight};t.resize(spec.bounds.width,Math.max(1,t.fontSize));t.textAutoResize='HEIGHT';t.x=0;t.y=0;if(t.height>spec.bounds.height+1)warnings.push({nodeId:t.id,reason:'text-overflow',textHeight:t.height,boxHeight:spec.bounds.height})}
         spec.children.forEach(c=>build(c,n))
       }data.children.forEach(n=>build(n,root));f.commitUndo?.();return {createdNodeIds:created,rootNodeId:root.id,inputNodeCount:data.count,warnings,layoutContract:'Fixed measured boxes; bounds are relative to the parent. Editable layers, not responsive CSS or executable Code Layers.',requiresVisualReview:true}
     }catch(e){writeFailure(e,created)}
   }
-  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
+  async function shaderPreviews(runtime,args){
+    if(!args.nodeId||!Array.isArray(args.previewScales)||!args.previewScales.length||args.previewScales.length>2||args.previewScales.some(s=>![1,2].includes(s))||new Set(args.previewScales).size!==args.previewScales.length)fail('Select one node and unique previewScales from [1,2]')
+    const value=await shaders(runtime,'list_file_shaders',args),images=[]
+    value.previews=[]
+    if(!value.uses.length){value.previewState=value.complete?'no-applied-shader':'no-shader-in-inspected-scope';return {value,images}}
+    for(const scale of args.previewScales){
+      const report=await scope.DshFigmaScreenshots.capture(runtime,[args.nodeId],{scale},images)
+      const item=report.items[0]
+      value.previews.push({scale,...item,...(report.reconcile?{reconcile:report.reconcile}:{})})
+    }
+    value.previewState=value.previews.every(p=>p.state==='image-returned')?'image-returned':'partial'
+    value.visualAcceptance='not-established'
+    return {value,images}
+  }
+  scope.DshFigmaAuthoring={async execute(runtime,method,args={}){if(!METHODS.has(method))return null;object(args,'arguments');if(method==='list_file_shaders'&&args.previewScales!==undefined)return shaderPreviews(runtime,args);let value;if(method==='generate_diagram')value=await diagram(runtime,args);else if(method==='generate_deck')value=await deck(runtime,args);else if(method==='import_dom_snapshot')value=await dom(runtime,args);else value=await shaders(runtime,method,args);return {value,images:[]}},parseMermaid:mermaid}
 })(globalThis)

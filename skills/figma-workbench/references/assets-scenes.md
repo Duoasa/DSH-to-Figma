@@ -13,3 +13,6 @@
 `import_scene` remains the explicit scene format. For measured DOM data, use `import_dom_snapshot`; for a user-specified HTTP(S) page, `capture_webpage` uses an isolated installed Chromium browser and imports a bounded computed DOM snapshot. These create fixed editable boxes/text and report unsupported styles, media and fonts; they do not preserve executable application behavior or responsive CSS. See [local workflows](local-workflows.md). Official capture/Code import retain their own schemas and account restrictions.
 
 Native `export_video` uses the editor encoder for MP4/GIF/WebM when supported, transfers bytes in bounded chunks and saves under `.figma/assets/<batch>/`. Inspect the returned file and actual playback. Neither an exposed generic export method nor a fixture test proves that an editor can encode a particular animation.
+
+
+对已应用的 Shader，用 list_file_shaders({nodeId}) 读回目标槽、索引和 properties。传 previewScales:[1,2] 可在同次调用检查两种倍率，也可对同一 ID 分别请求 scale:1 和 scale:2，保留两次实际像素尺寸，按相同显示尺寸对照纹理与边缘。没有可访问 Shader 时记录原生返回。

@@ -13,13 +13,13 @@
   const fields = ['id','name','type','visible','locked','x','y','width','height','rotation','opacity','blendMode','fills','strokes','strokeWeight','strokeAlign','effects','cornerRadius','layoutMode','layoutWrap','primaryAxisSizingMode','counterAxisSizingMode','primaryAxisAlignItems','counterAxisAlignItems','layoutSizingHorizontal','layoutSizingVertical','itemSpacing','counterAxisSpacing','paddingTop','paddingRight','paddingBottom','paddingLeft','clipsContent','characters','fontName','fontSize','fontWeight','textAlignHorizontal','textAlignVertical','textAutoResize','lineHeight','letterSpacing','boundVariables','componentProperties','componentPropertyDefinitions','variantProperties','reactions']
   const jsonValue = value => value === undefined || typeof value === 'symbol' ? undefined : JSON.parse(JSON.stringify(value))
   class Runtime {
-    constructor(figma, {onProgress = () => {}} = {}) { this.figma = figma; this.metrics = null; this.readOptions = {}; this.onProgress = onProgress }
+    constructor(figma, {onProgress = () => {}, onCapture = () => {}, onWrite = () => {}} = {}) { this.figma = figma; this.metrics = null; this.readOptions = {}; this.onProgress = onProgress; this.onCapture = onCapture; this.onWrite = onWrite }
     collectionCapability(collection){
       const entry=this.modeLimits?.get(collection.id),valid=entry&&entry.expiresAt>Date.now()&&entry.count===collection.modes.length
       if(entry&&!valid)this.modeLimits.delete(collection.id)
       return {modesAllowed:valid?entry.limit:null,canCreateVariable:collection.remote?'unavailable':'unknown',modeLimitSource:valid?'observed-native-error':'unknown',...(valid?{modeLimitExpiresAt:entry.expiresAt}:{})}
     }
-    recordWrite(entry){if(!this.writeJournal)return;if(this.writeJournal.entries.length<1000)this.writeJournal.entries.push(entry);else this.writeJournal.truncated=true}
+    recordWrite(entry){if(!this.reportedWrite){this.reportedWrite=true;this.onWrite()}if(!this.writeJournal)return;if(this.writeJournal.entries.length<1000)this.writeJournal.entries.push(entry);else this.writeJournal.truncated=true}
     async node(id) {
       const node = id ? await this.figma.getNodeByIdAsync(id.replace(/^(\d+)-(\d+)$/, '$1:$2')) : this.figma.currentPage.selection[0]
       if (!node) throw new Error('Select a node in Figma or provide an existing nodeId')
@@ -83,7 +83,46 @@
       if(args.captureGeometry&&(bytes.length<24||bytes[0]!==137||bytes[1]!==80))throw Error('Comparison export did not return a PNG with dimensions')
       return {type:'image',mimeType:'image/png',data:this.figma.base64Encode(bytes),...(args.captureGeometry?{exportGeometry:{scale,width:dimension(16),height:dimension(20)}}:{}),...(inline?{name:`${node.name} (${node.width}x${node.height} at ${node.x},${node.y}).png`}:{})}
     }
-    async facade(images, assets) {
+    async verifyResult(result, args) {
+      const verify = args.verify
+      let target = verify.nodeIds ?? verify.nodeId
+      let layout
+      const writeState = args.readOnly ? 'read-only' : 'completed'
+      try {
+        if (verify.resultPath) {
+          target = result.value
+          for (const key of verify.resultPath.split('.').filter(key => key !== '$')) {
+            if (['__proto__','constructor','prototype'].includes(key)) throw Error('Invalid verify resultPath')
+            target = target?.[key]
+          }
+        }
+        if (Array.isArray(target) || verify.multiple) {
+          // Reserve space for the script result and files which share the bridge envelope.
+          const overhead = bytesOf(JSON.stringify([result.value ?? null,result.assets ?? []]))
+          const byteBudget = Math.max(0, Math.floor((23 * 1024 * 1024 - overhead - 128 * 1024) * .75))
+          return {...await scope.DshFigmaScreenshots.capture(this,target,verify,result.images,{inline:true,byteBudget}),writeState}
+        }
+        if (typeof target !== 'string' || !target) throw Error('verify resultPath did not resolve to a node ID')
+        const node = await this.node(target)
+        if (verify.layout) {
+          try { layout = scope.DshFigmaQuality.readLayout(node) }
+          catch (error) { layout = {state:'failed',error:String(error.message || error),layoutAcceptance:'not-established'} }
+        }
+        if (result.images.length >= 8) throw Error('Screenshot delivery limit reached')
+        const image = await this.screenshot(node,verify,true)
+        const imageBytes = [...result.images,image].reduce((sum,img)=>sum+scope.DshFigmaScreenshots.bytes(img),0)
+        if (imageBytes > 16 * 1024 * 1024) throw Error('Screenshot delivery byte limit reached')
+        result.images.push(image)
+        return {state:'image-returned',nodeId:target,visualAcceptance:'not-established',...(layout ? {layout} : {})}
+      } catch (error) {
+        const nodeId = typeof target === 'string' && target ? target : null
+        return {state:'failed',nodeId,error:String(error.message || error),writeState,visualAcceptance:'not-established',
+          ...(nodeId ? {reconcile:{tool:'get_screenshot',args:{nodeId,...scope.DshFigmaScreenshots.exportOptions(verify)}}} : {}),
+          ...(layout ? {layout} : {}),suggestedAction:'Retry verification only; do not replay the creation script.'}
+      }
+    }
+    async facade(images, assets, script) {
+      let pendingScreenshots = 0
       const runtime = this, figma = this.figma, cache = new WeakMap(), raws = new WeakMap()
       const components = new WeakMap(), placeholders = new Map()
       const {compileSelector, propertyValues} = scope.DshFigmaHelpers
@@ -94,7 +133,7 @@
       // Dynamic-page Figma forbids the synchronous instance.mainComponent getter.
       // Prime the synchronous query helper from the public async API, scoped to loaded targets.
       async function hydrate(target) {
-        if (!isNode(target) || ['DOCUMENT','CODE_INSTANCE'].includes(target.type)) return
+        if (!needsQueryRelations || !isNode(target) || ['DOCUMENT','CODE_INSTANCE'].includes(target.type)) return
         const instances = [target, ...(target.findAll && target.findAllWithCriteria ? target.findAllWithCriteria({types:['INSTANCE']}) : [])].filter(node=>node.type==='INSTANCE')
         for (const instance of instances) if (typeof instance.getMainComponentAsync === 'function') components.set(instance, await instance.getMainComponentAsync())
       }
@@ -102,6 +141,7 @@
         if (components.has(node)) return components.get(node)
         try { return node.mainComponent } catch { throw new Error('Call await instance.getMainComponentAsync() or await page.loadAsync() before querying mainComponent') }
       }
+      const needsQueryRelations = !script || /\b(query|matches|values|tree|loadAsync)\b/.test(script)
       await hydrate(figma.currentPage)
       const unwrap = value => raws.get(value) || (Array.isArray(value) ? value.map(unwrap) : value)
       const set = (node, props) => {
@@ -118,6 +158,36 @@
         const result = items.map(wrap)
         const methods = {
           first:()=>result[0]??null, last:()=>result.at(-1)??null, toArray:()=>[...result],
+          slice:(start,end)=>queryResult(items.slice(start,end)),
+          moveTo:(parent,index)=>{
+            const dest=unwrap(parent)
+            scope.DshFigmaBuilder.checkMove(items,dest,index)
+            for(const [offset,node] of items.entries()){
+              if(index===undefined)wrap(dest).appendChild(wrap(node))
+              else wrap(dest).insertChild(index+offset,wrap(node))
+            }
+            return result
+          },
+          remove:()=>{
+            scope.DshFigmaBuilder.checkIndependent(items)
+            items.forEach(node=>wrap(node).remove())
+            return result
+          },
+          replace:factory=>{
+            scope.DshFigmaBuilder.checkIndependent(items)
+            if(items.length>1&&typeof factory!=='function')throw Error('Provide a replacement factory for multiple targets')
+            const replacements=items.map((node,i)=>unwrap(typeof factory==='function'?factory(wrap(node),i):factory))
+            scope.DshFigmaBuilder.checkIndependent([...items,...replacements])
+            items.forEach((node,i)=>scope.DshFigmaBuilder.checkMove([replacements[i]],node.parent))
+            items.forEach((node,i)=>{wrap(node.parent).insertChild(node.parent.children.indexOf(node),wrap(replacements[i]));wrap(node).remove()})
+            return queryResult(replacements)
+          },
+          screenshot:async(options={})=>{
+            scope.DshFigmaBuilder.checkCount(items.length,options.max)
+            const report=await scope.DshFigmaScreenshots.capture(runtime,items.map(node=>node.id),{contentsOnly:false,...options},images,{inline:true})
+            runtime.shotReports.push(report)
+            return report
+          },
           each:fn=>{result.forEach(fn);return result},
           filter:fn=>queryResult(items.filter((node,index)=>fn(wrap(node),index))),
           values:keys=>{if(!Array.isArray(keys)||keys.some(key=>typeof key!=='string'))throw new Error('values expects property names');return items.map(node=>Object.fromEntries(keys.map(key=>{const values=propertyValues(node,key,mainComponent);return [key,key.includes('*')?values.map(wrap):wrap(values[0])]})))},
@@ -167,7 +237,13 @@
             if (key === 'matches' && isNode(target)) return selector => compileSelector(selector,mainComponent)(target)
             if (key === 'tree' && isNode(target)) return opts => tree(target,opts)
             if (key === 'placeholder' && isNode(target)) return placeholders.has(target.id)
-            if (key === 'screenshot' && target.exportAsync) return async opts => { if (images.length >= 4) throw new Error('Maximum four screenshots per operation'); images.push(await runtime.screenshot(target, opts, true)) }
+            if (key === 'screenshot' && target.exportAsync) return async opts => { if (images.length + pendingScreenshots >= 8) throw Error('Maximum eight inline screenshots per operation')
+              pendingScreenshots++
+              try {
+                const image = await runtime.screenshot(target,opts,true)
+                if ([...images,image].reduce((sum,img)=>sum+scope.DshFigmaScreenshots.bytes(img),0)>16*1024*1024) throw Error('Screenshot byte budget reached')
+                images.push(image)
+              } finally { pendingScreenshots-- } }
             if (key === 'findPlacement' && target.type === 'PAGE') return size => {
               if(target!==figma.currentPage)throw new Error('findPlacement requires the current page')
               if(!size||!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0)throw new Error('findPlacement requires positive finite dimensions')
@@ -193,7 +269,7 @@
             const v = target[key]
             return typeof v === 'function' ? (...args) => {
               if(runtime.creationReceipt){const receipt=runtime.creationReceipt;if((String(key).startsWith('create')&&!['createFrame','createRectangle','createEllipse','createLine','createPolygon','createStar','createText','createVector','createSection','createComponent','createNodeFromSvg','createInstance'].includes(key))||isNode(target)&&!receipt.ids.has(target.id)&&/^(set|remove|resize|swap|apply|insert)/.test(String(key))||isNode(target)&&key==='appendChild'&&!receipt.ids.has(unwrap(args[0])?.id))receipt.unavailable='Script changes existing/dependent resources outside cleanup coverage'}
-              const out=v.apply(target,args.map(unwrap));if(runtime.creationReceipt&&(String(key).startsWith('create')||key==='clone')){if(out?.then)out.then(node=>scope.DshFigmaRecovery.created(runtime,node),()=>{});else scope.DshFigmaRecovery.created(runtime,out)}if(runtime.writeJournal){if(String(key).startsWith('create')&&isNode(out))runtime.recordWrite({created:[out.id],api:String(key)});else if(isNode(target)&&/^(set|append|insert|resize|remove|swap|apply)/.test(String(key)))runtime.recordWrite({updated:{nodeId:target.id,api:String(key)}})}
+              const out=v.apply(target,args.map(unwrap));if(runtime.creationReceipt&&(String(key).startsWith('create')||key==='clone')){if(out?.then)out.then(node=>scope.DshFigmaRecovery.created(runtime,node),()=>{});else scope.DshFigmaRecovery.created(runtime,out)}if(runtime.writeJournal||!runtime.reportedWrite){if(String(key).startsWith('create')&&isNode(out))runtime.recordWrite({created:[out.id],api:String(key)});else if(isNode(target)&&/^(set|append|insert|resize|remove|swap|apply)/.test(String(key)))runtime.recordWrite({updated:{nodeId:target.id,api:String(key)}})}
               if(out&&typeof out.then==='function')return out.then(async resolved=>{if(key==='getMainComponentAsync')components.set(target,resolved);await hydrate(key==='loadAsync'?target:resolved);return wrap(resolved)})
               if(key==='createInstance'&&target.type==='COMPONENT')components.set(out,target)
               if(key==='swapComponent')components.set(target,unwrap(args[0]))
@@ -219,6 +295,55 @@
       }
       runtime.clearPlaceholders=()=>{placeholders.clear();progress()}
       runtime.motionHelpers={
+        async cloneBoardPage(id,name){
+          if(figma.editorType!=='figjam'||typeof name!=='string'||!name.trim())throw Error('Provide a FigJam page and a new page name')
+          const source=await figma.getNodeByIdAsync(id)
+          if(source?.type!=='PAGE')throw Error('Source must be a FigJam page')
+          await source.loadAsync()
+          const copy=wrap(source).clone();copy.name=name
+          const bySource=new Map(),connectors=[]
+          function match(original,duplicate){
+            if(!duplicate||original.type!==duplicate.type)throw Error('Cloned structure mismatch; inspect FigJam page '+copy.id)
+            bySource.set(original.id,duplicate.id)
+            if(original.type==='CONNECTOR')connectors.push([original,duplicate])
+            const children=original.children??[],copies=duplicate.children??[]
+            if(children.length!==copies.length)throw Error('Cloned child count mismatch; inspect FigJam page '+copy.id)
+            children.forEach((child,i)=>match(child,copies[i]))
+          }
+          match(source,copy)
+          let attachedEnds=0
+          for(const [before,after] of connectors)for(const field of ['connectorStart','connectorEnd']){
+            const endpoint=before[field],sourceId=endpoint?.endpointNodeId
+            if(!sourceId)continue
+            const expected=bySource.get(sourceId)
+            if(!expected)throw Error('Connector endpoint outside the source page; inspect FigJam page '+copy.id)
+            if(after[field]?.endpointNodeId!==expected)after[field]={...endpoint,endpointNodeId:expected}
+            if(after[field]?.endpointNodeId!==expected)throw Error('Could not verify connector '+after.id+' on page '+copy.id)
+            attachedEnds++
+          }
+          return {pageId:copy.id,sourcePageId:id,sourceChildren:source.children.length,copiedChildren:copy.children.length,connectors:connectors.length,verifiedAttachedEnds:attachedEnds}
+        },
+        async editSlide(id,{name,notes,clone=false}={}){
+          if(figma.editorType!=='slides')throw Error('Requires an open Slides file')
+          const source=await figma.getNodeByIdAsync(id)
+          if(source?.type!=='SLIDE')throw Error('Target must be a slide')
+          if(notes!==undefined&&(typeof notes!=='string'||typeof source.speakerNotes!=='string'))throw Error('Native speaker notes are unavailable or the supplied value is invalid')
+          if(name!==undefined&&typeof name!=='string')throw Error('Provide a slide name')
+          const slide=clone?wrap(source).clone():wrap(source)
+          if(name!==undefined)slide.name=name
+          if(notes!==undefined)slide.speakerNotes=notes
+          return {slideId:slide.id,sourceId:id,name:slide.name,...(notes!==undefined?{notes:slide.speakerNotes}:{})}
+        },
+        setPose(node,patch){
+          const current=node.transform3d
+          if(!current||current.type==='FREEFORM')throw Error('A readable fixed-order 3D pose is required; preserve the existing transform')
+          const allowed=['translateZ','rotateX','rotateY','rotateZ','backfaceVisible','visible']
+          for(const [key,value] of Object.entries(patch)){
+            if(!allowed.includes(key)||(['visible','backfaceVisible'].includes(key)?typeof value!=='boolean':!Number.isFinite(value)))throw Error('Invalid 3D pose field '+key)
+          }
+          node.transform3d={translateZ:0,rotateX:0,rotateY:0,rotateZ:0,...current,...patch,type:'FIXED_ORDER'}
+          return node.transform3d
+        },
         // Native collections are read-only. Replacement is explicit and reports
         // the new binding ID; only the final application can keep its ordering.
         updateAnimationStyle(node, applicationId, definitionId, configuration) {
@@ -253,7 +378,7 @@
     async run(method, args = {}, execution = {}) {
       if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Arguments must be an object')
       const started=now()
-      this.writeJournal=args.journal===true?{coverage:'observed-node-proxy-writes-only; excludes variables, indirect effects and native helper internals',complete:false,entries:[]}:null;this.taskPageId=args.taskPageId;this.scriptEntered=false;this.mutationEntered=false;this.pageSwitches=0;this.clearPlaceholders=null
+      this.writeJournal=args.journal===true?{coverage:'observed-node-proxy-writes-only; excludes variables, indirect effects and native helper internals',complete:false,entries:[]}:null;this.shotReports=[];this.reportedWrite=false;this.taskPageId=args.taskPageId;this.scriptEntered=false;this.mutationEntered=false;this.pageSwitches=0;this.clearPlaceholders=null
       this.metrics={runtimeMs:0,exportMs:0,serializationMs:0,nodeCount:0,imageCount:0,images:[],valueBytes:0}
       this.readOptions={};this.snapshotBudget=null
       try{
@@ -271,14 +396,8 @@
         const result=await this.execute(method,args)
         if(method==='use_figma'){
           result.verification={state:result.images.length?'image-returned':'not-requested',visualAcceptance:'not-established'}
-          if(args.verify){
-            let verifyId=args.verify.nodeId,layoutReport
-            try{if(args.verify.resultPath){let resolved=result.value;for(const key of args.verify.resultPath.split('.').filter(k=>k!=='$')){if(['__proto__','constructor','prototype'].includes(key))throw Error('Invalid verify resultPath');resolved=resolved?.[key]}if(typeof resolved!=='string'||!resolved)throw Error('verify resultPath did not resolve to a node ID');verifyId=resolved}
-              const target=await this.node(verifyId);if(args.verify.layout){try{layoutReport=scope.DshFigmaQuality.readLayout(target)}catch(error){layoutReport={state:'failed',error:String(error.message??error),layoutAcceptance:'not-established',suggestedAction:'Read required properties of this target; do not replay drawing.'}}}
-              if(result.images.length>=4)throw Error('Screenshot limit reached; request get_screenshot separately');result.images.push(await this.screenshot(target,args.verify,true));result.verification={state:'image-returned',nodeId:target.id,visualAcceptance:'not-established'}}
-            catch(error){result.verification={state:'failed',nodeId:verifyId??null,error:String(error.message??error),writeState:args.readOnly?'read-only':'completed',...(verifyId?{reconcile:{tool:'get_screenshot',args:{nodeId:verifyId,...(args.verify.scale?{scale:args.verify.scale}:{})}}}:{}),suggestedAction:'Retry verification only; do not replay the creation script.'}}
-            if(layoutReport)result.verification.layout=layoutReport
-          }
+          if(this.shotReports.length)result.verification=this.shotReports.length===1?this.shotReports[0]:{state:this.shotReports.every(report=>report.state==='image-returned')?'image-returned':'partial',batches:this.shotReports,visualAcceptance:'not-established'}
+          if(args.verify)result.verification=await this.verifyResult(result,args)
         }
         const serializeStart=now()
         result.value=jsonValue(result.value)??null
@@ -306,7 +425,10 @@
         const nativeMessage=String(cause&&cause.message||cause)
         const error=new Error(/createCodeLayer.*(?:not a function|undefined)/.test(nativeMessage)&&typeof this.figma.createCodeLayer!=='function'?'FIGMA_CODE_LAYER_UNAVAILABLE: This editor does not expose local Code Layer creation. '+nativeMessage:nativeMessage)
         error.safeToRetryWithoutCanvasRead=method==='use_figma'?args.readOnly===true||!this.scriptEntered:method==='rollback'?!this.mutationEntered:['batch_edit','generate_diagram','generate_deck','apply_shader','import_dom_snapshot','create_variables','add_variable_modes','set_design_reference','clear_design_reference'].includes(method)&&!this.mutationEntered
-        if(method==='use_figma'&&args.readOnly)error.executionState='read-only'
+        if(method==='use_figma'&&args.readOnly||method==='get_libraries'){
+          error.executionState='read-only'
+          error.safeToRetryWithoutCanvasRead=true
+        }
         if(this.creationReceipt){try{error.cleanup=await scope.DshFigmaRecovery.failed(this)}catch{this.creationReceipt.dispose?.();error.cleanup={available:false,reason:'Cleanup evidence unavailable'}}}
         if(this.writeJournal)error.journal={...this.writeJournal,failedAt:{stack:String(cause.stack??'').split('\n').slice(0,3).join('\n')}}
         for(const key of ['journal','affected','failureClass'])if(cause?.[key]&&method!=='use_figma')error[key]=cause[key]
@@ -326,13 +448,18 @@
         case 'use_figma': {
           if(args.readOnly){this.scriptEntered=true;value=await scope.DshFigmaReadonly.execute(f,args.readOnlyProgram);break}
           if (typeof args.code !== 'string' || !args.code.trim() || args.code.length > 150000) throw new Error('Provide a script of 1–150000 characters')
-          const run = new Function('figma', 'dsh', '"use strict"; return (async () => {\n' + args.code + '\n})()')
+          const run = new Function('figma', 'dsh', '$fig', '"use strict"; return (async () => {\n' + args.code + '\n})()')
           // The local plugin shares the user's editor. Preserve its page and
           // selection; only an explicit script request may switch pages.
           assets=[]
-          const facade=await this.facade(images,assets)
+          const facade=await this.facade(images,assets,args.code)
+          const builder=(args.builder||/\$fig\b/.test(args.code)) ? scope.DshFigmaBuilder.create(facade,async(ids,opts)=>{
+            const report=await scope.DshFigmaScreenshots.capture(this,ids,{contentsOnly:false,...opts},images,{inline:true})
+            this.shotReports.push(report)
+          },scope.DshFigmaBuilderResources.create(facade)) : null
           this.scriptEntered=true
-          value = await run(facade, { ...this.motionHelpers, color(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex); if (!m) throw new Error('Use a six-digit hex color'); const n = parseInt(m[1],16); return { r: ((n>>16)&255)/255, g: ((n>>8)&255)/255, b: (n&255)/255 } } })
+          value = await run(facade, { ...this.motionHelpers, color(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex); if (!m) throw new Error('Use a six-digit hex color'); const n = parseInt(m[1],16); return { r: ((n>>16)&255)/255, g: ((n>>8)&255)/255, b: (n&255)/255 } } },builder)
+          if(builder){const built=await builder.done();if(value===undefined)value=built}
           f.commitUndo(); break
         }
         case 'get_selection': value = { page: this.snapshot(f.currentPage, 0), selection: f.currentPage.selection.map(n => this.snapshot(n, 0)) }; break
@@ -348,7 +475,12 @@
           else value={pages:f.root.children.map(p=>({id:p.id,name:p.name,type:p.type})),currentPage:this.snapshot(f.currentPage,depth)}
           break
         }
-        case 'get_screenshot': { const node = await this.node(args.nodeId); images.push(await this.screenshot(node,args)); value = { id: node.id, name: node.name, originalWidth:node.width,originalHeight:node.height,...this.metrics.images.at(-1) }; break }
+        case 'get_screenshot': {
+          if (args.nodeIds !== undefined || args.selection === 'all') {
+            value = await scope.DshFigmaScreenshots.capture(this,args.nodeIds ?? f.currentPage.selection.map(n=>n.id),args,images)
+            break
+          }
+          const node = await this.node(args.nodeId); images.push(await this.screenshot(node,args)); value = { id: node.id, name: node.name, originalWidth:node.width,originalHeight:node.height,...this.metrics.images.at(-1),...(args.layout?{layout:scope.DshFigmaQuality.readLayout(node)}:{}) }; break }
         case 'get_design_context':
         case 'get_figjam': {
           const node = await this.node(args.nodeId); value = { node: this.snapshot(node, depth), source: 'local-plugin-api', codeGeneration: 'Adapt structure and CSS to the project; no cloud code generation was called.' }
@@ -380,7 +512,7 @@
           if(modeIds){const available=new Set(collections.filter(c=>!collectionIds||collectionIds.has(c.id)).flatMap(c=>c.modes.map(mode=>mode.modeId)));if([...modeIds].some(id=>!available.has(id)))throw new Error('modeIds contains an unknown mode')}
           value={collections:collections.filter(c=>!active||relevant.has(c.id)||collectionIds?.has(c.id)).map(c=>({id:c.id,name:c.name,...this.collectionCapability(c),modes:modeIds?c.modes.filter(mode=>modeIds.has(mode.modeId)):c.modes,defaultModeId:c.defaultModeId,...(args.profile==='summary'?{}:{variableIds:active?page.items.filter(v=>v.variableCollectionId===c.id).map(v=>v.id):c.variableIds,...(active?{variableIdsScope:'returned-page'}:{})})})),variables:page.items.map(v=>args.profile==='summary'?{id:v.id,name:v.name,resolvedType:v.resolvedType,variableCollectionId:v.variableCollectionId}:{id:v.id,key:v.key,name:v.name,resolvedType:v.resolvedType,valuesByMode:modeIds?Object.fromEntries(Object.entries(v.valuesByMode).filter(([id])=>modeIds.has(id))):v.valuesByMode,scopes:v.scopes,description:v.description,variableCollectionId:v.variableCollectionId}),...(active?{pagination:page.pagination,coverage:{source:'local-file',collections:'returned-variable-page-and-requested-collections',variables:'filtered-variable-page',localCollectionCount:collections.length,emptyLocalCollectionCount:collections.filter(c=>c.variableIds.length===0).length,collectionInventoryComplete:false,libraryCollectionsIncluded:false}}:{})};break
         }
-        case 'get_libraries': value = { variableCollections: await f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
+        case 'get_libraries': value = { variableCollections: await scope.DshFigmaCapabilities.boundedRead(()=>f.teamLibrary.getAvailableLibraryVariableCollectionsAsync(),'Team library catalog',12000), scope: 'Libraries exposed to this plugin; component discovery is local-page only.' }; break
         case 'search_design_system': {
           if(args.includeLibraryKeys!==undefined&&(!Array.isArray(args.includeLibraryKeys)||args.includeLibraryKeys.length))throw new Error('Cloud library search is unavailable locally; use get_libraries and import known published keys')
           if(args.queries!==undefined){

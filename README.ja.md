@@ -49,7 +49,7 @@ figma_setup を実行し、ローカルの manifest.json のパスと Figma へ�
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-公開済みの安定版に固定する場合は `dsh-to-figma@0.4.1` を使います。npm アカウントは不要です。DSH のプラグイン管理コマンドでインストールと有効化を行います。
+公開済みの安定版に固定する場合は `dsh-to-figma@0.5.0` を使います。npm アカウントは不要です。DSH のプラグイン管理コマンドでインストールと有効化を行います。
 
 1. DSH で **DSH to Figma** を有効にし、`figma_setup` で連携プラグインを生成します。
 2. Figma Desktop の **Plugins → Development → Import plugin from manifest…** から、返された `manifest.json` を選びます。
@@ -59,9 +59,7 @@ dsh plugin --profile web add dsh-to-figma@latest
 
 ## 機能
 
-### 0.5 ローカルベータの追加機能
-
-以下の機能は、0.5 ローカルベータを導入した環境で使えます。上記の npm コマンドでインストールされる公開安定版は 0.4.1 です。
+### 0.5.0 の新機能
 
 - **スクリーンショットの一括取得と再取得** — Figma で複数のフレームやコンポーネントを選び、パネルで個別にプレビューできます。ノード ID を指定して DSH に複数の PNG を返すこともできます。取得できなかった項目を一覧で確認し、対象を修正してその項目だけ再取得できます。
 - **実行中の操作** — キャンバスの読み取り・書き込み、撮影、書き出しの状態を表示します。撮影中は進捗が表示され、チームライブラリの読み取りがタイムアウトすると個別に表示されます。
@@ -70,7 +68,7 @@ dsh plugin --profile web add dsh-to-figma@latest
 - **Web とコード** — Web ページからインライン SVG や読み取り可能なビットマップを取り込み、ワークスペース内の SwiftUI ビューを索引化し、React コンポーネント用の Code Connect テンプレートをローカルに生成できます。
 - **FigJam と Slides** — 対応エディターでは、コネクターを含む FigJam ページの複製、ID を指定したスライドの編集・複製、発表者ノートの更新ができます。
 
-### 安定版 0.4.1 の機能
+### その他の機能
 
 <table>
 <tr>

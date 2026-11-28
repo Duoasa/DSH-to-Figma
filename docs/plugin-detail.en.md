@@ -1,4 +1,4 @@
-# DSH to Figma · 0.4.1
+# DSH to Figma · 0.5.0
 
 Read, create and edit Figma designs with natural language. The default local connection does not consume the official Figma MCP tool quota.
 
@@ -25,6 +25,8 @@ DSH generates the Figma plugin from bundled code; no separate ZIP is needed. The
 - **Design references**: bind, replace and unbind specs or artboards; names and thumbnails in the plugin, with changes synchronized both ways with DSH.
 - **Design specifications**: extract, save and edit local visual specifications; read and edit native Specs documents and comments when the editor exposes the API.
 - **Fonts and icons**: font lookup, batch resolution and fallbacks, plus built-in vector icons.
+- **Batch screenshots and retries** Select several frames or components to preview them in Figma and retry missing items. Ask DSH for screenshots by selection or node ID to receive PNGs in the conversation.
+- **Current operation** The panel displays canvas reads and writes, screenshot progress, exports and team library read timeouts.
 - **Screenshots and reference comparison**: optional image returns, size controls, side-by-side and overlay images, pixel/color differences, and key layout properties.
 - **Design diffs**: save snapshots and baselines to compare later structure, style and content changes.
 - **Assets**: image and SVG import, image-fill replacement, PNG/JPG/SVG/PDF export, original-image extraction, and node-to-file mappings.
@@ -35,6 +37,7 @@ DSH generates the Figma plugin from bundled code; no separate ZIP is needed. The
 - **Shaders**: discover available shaders, find their use in the file, and import/apply existing shaders.
 - **Webpage import**: capture pages with a local browser and convert supported DOM content into editable layers.
 - **Design to code**: semantic design context, CSS and assets; project component, token and icon indexing, plus local component-to-code mappings.
+- **Local code mappings** Index SwiftUI views in the workspace and generate Code Connect templates for React components.
 - **Code Layer reading**: read the exposed external properties of existing Code Layers.
 - **Scripts and batches**: canvas scripts, batch edits, local recipes, step-based tasks and checkpoint resumption.
 - **Error recovery**: structured errors and repair hints, operation status, write journals, idempotency, scoped inspection, and cleanup of eligible nodes created by failed operations.
@@ -52,7 +55,7 @@ Bind and unbind through the companion's Design Reference section or through DSH.
 
 ## Updates and connection help
 
-To upgrade, rerun `add dsh-to-figma@latest` through the matching host/profile. GitHub documentation revisions do not replace an already published npm version. After updating, ask DSH to run `figma_setup` again. Keep the imported folder in place, then close and rerun the Figma plugin. Use `figma_status` to verify matching versions: replacing the package does not replace an already running Figma instance.
+Use the plugin manager in your current DSH host to install an update. To refresh the companion, run `figma_setup` in the current DSH installation, keep the imported folder in place, then close and rerun the Figma plugin. Use `figma_status` to check both versions.
 
 If disconnected, check that both apps run on the same computer, the DSH component is running, and the Local plugin window remains open in the intended Figma file. Give DSH the error and ask it to read `help-connection` or `help-troubleshooting` through `figma_read_guide`.
 

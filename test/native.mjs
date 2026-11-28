@@ -46,7 +46,7 @@ try{
   const status=await call(a,'figma_status');assert.equal(status.isError,false,JSON.stringify(status));assert.equal(status.value.structuredContent.backend,'local')
   assert.equal(status.value.structuredContent.localSpecs,undefined)
   assert.equal((await ctx.systemPrompt.assemble()).sections.some(s=>s.name==='mcp:figma-default-spec'),false)
-  const id=await connect(bridge,'Canvas',5),fixture=await fixtureRuntime()
+  const id=await connect(bridge,'Canvas',8),fixture=await fixtureRuntime()
   assert.equal((await call(chat,'figma_select_document',{connectionId:id})).isError,true)
   const allowedWrite=call(b,'mcp__figma__use_figma',{code:'return 1'});await runJob(bridge,id,fixture.runtime);assert.equal((await allowedWrite).isError,false)
   const autoRead=call(b,'mcp__figma__get_metadata');await runJob(bridge,id,fixture.runtime);assert.equal((await autoRead).isError,false)
@@ -103,6 +103,29 @@ try{
   assert.equal(shot.isError,false,JSON.stringify(shot));assert.ok(shot.content.some(b=>b.type==='image'&&b.attachment),'Native vision route must receive a durable image: '+JSON.stringify(shot.content))
   const textScreenshot=call(text,'mcp__figma__get_screenshot',{nodeId});await runJob(bridge,id,fixture.runtime);const textShot=await textScreenshot
   assert.equal(textShot.isError,false);assert.ok(textShot.content.every(b=>b.type!=='image'));assert.match(JSON.stringify(textShot.content),/does not declare image input/)
+  const batchIds=[]
+  // Four visually distinct 8x8 PNGs exercise the host's image attachment path.
+  for(const png of [
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQSdiPFTEMLQkA0rtMwZK7Vi0AAAAASUVORK5CYII=',
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQSr+MFTEMLQkAPmhTAa8BYKIAAAAASUVORK5CYII=',
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQn1KBFTEMLQkAVSxIwa+G0uIAAAAASUVORK5CYII=',
+    'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWOISCnFihiGlgQAxDtMQUlgR+kAAAAASUVORK5CYII=',
+  ]){
+    const n=fixture.figma.createRectangle()
+    n.name='Button'
+    const bytes=Buffer.from(png,'base64')
+    n.exportAsync=async()=>new Uint8Array(bytes)
+    batchIds.push(n.id)
+  }
+  const batch=call(a,'mcp__figma__get_screenshot',{nodeIds:batchIds})
+  await runJob(bridge,id,fixture.runtime)
+  const batchResult=await batch
+  assert.equal(batchResult.isError,false,JSON.stringify(batchResult))
+  assert.equal(batchResult.content.filter(b=>b.type==='image'&&b.attachment).length,4)
+  assert.deepEqual(batchResult.value.structuredContent.result.items.map(i=>i.nodeId),batchIds)
+  const textBatch=call(text,'mcp__figma__get_screenshot',{nodeIds:batchIds})
+  await runJob(bridge,id,fixture.runtime)
+  assert.equal((await textBatch).content.filter(b=>b.type==='image').length,0)
   const exported=call(a,'mcp__figma__download_assets',{nodeIds:[nodeId],format:'PNG'});await runJob(bridge,id,fixture.runtime);const output=await exported;assert.equal(output.isError,false);assert.equal(output.value.structuredContent.result.files.length,1)
   bridge.remove(id)
   const reconnected=await connect(bridge,'Canvas',4)
@@ -132,5 +155,5 @@ try{
     await production?.dispose()
     if(previousHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=previousHome
   }
-  console.log(JSON.stringify({result:'PASS',actualDsh:require('@deepseek-ai/dsh-home-paths/package.json').version,productionEntry:true,localTools:LOCAL_TOOLS.length,skill:true,explicitDocumentBinding:true,reconnectHints:true,workScope:true,realHttpBridge:true,companionRuntime:true,referenceNotices:true,durableVisionAttachment:true,textModelFallback:true,workspaceExport:true,closed:true}))
+  console.log(JSON.stringify({result:'PASS',actualDsh:require('@deepseek-ai/dsh-home-paths/package.json').version,productionEntry:true,localTools:LOCAL_TOOLS.length,skill:true,explicitDocumentBinding:true,reconnectHints:true,workScope:true,realHttpBridge:true,companionRuntime:true,referenceNotices:true,durableVisionAttachment:true,batchVisionAttachments:4,textModelFallback:true,workspaceExport:true,closed:true}))
 }finally{for(const handle of handles)await handle.close();await ctx.fiber.dispose();await rm(home,{recursive:true,force:true})}

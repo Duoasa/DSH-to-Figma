@@ -7,7 +7,7 @@ description: Answer DSH to Figma setup and usage questions; inspect, create, edi
 
 UI quality is a delivery prerequisite: make verification easy and recovery cheap while keeping routine operations light. For replication, reuse the user’s stated fidelity target. If neither the request nor prior context establishes it, clarify once before detailed measurement or drawing: fast draft (main layout/hierarchy, approximate details), balanced reproduction (recommended; close proportions/colors/key components), or fine reproduction (closer spacing/typography/icon details). Do not ask again per tool call. Start with major structure/proportions, typography and key colors; measure finer details only where the agreed target or an observed mismatch warrants it. Balanced reproduction does not require exhaustive text-pixel scans before a first composition. Every tier requires a real visual check. Do not promise percentage fidelity, pixel perfection or fixed timing. Clarify fixed-size presentation versus content/container adaptation only if unresolved and material; combine with the fidelity question when both are unclear. Users choose outcome and use, not layout APIs.
 
-Current version: **0.4.1**. Use live status when connection or compatibility is in question; reuse valid observations.
+Current version: **0.5.0**. Use live status when connection or compatibility is in question; reuse valid observations.
 
 ## User help
 
@@ -15,7 +15,7 @@ When asked how this plugin works, how to install/update/connect it, what a UI co
 
 ## Design execution
 
-Local use_figma follows the documented Codex Figma plugin 17.0.0 contract (2026-11-04), with explicit local environment differences. Read `plugin-api` before executing a script and `components-variables` before creating or editing components, libraries, variables, modes or aliases. Corrected comparison requires companion featureVersion 7; other quality/recovery tools require 6; featureVersion 5 supplies the new canvas workflows and semantic read options; featureVersion 4 supplies the earlier capability/motion reads. Legacy core scripts remain compatible with featureVersion 3.
+Local companion v8 supports a subset of the Codex Figma 21.0.0 workflow. Read `builder-batch` for planned nodes, visual batches and retry. Read `plugin-api` before executing a script and `components-variables` before creating or editing components, libraries, variables, modes or aliases. Corrected comparison requires companion featureVersion 7; other quality/recovery tools require 6; featureVersion 5 supplies the new canvas workflows and semantic read options; featureVersion 4 supplies the earlier capability/motion reads. Legacy core scripts remain compatible with featureVersion 3.
 
 Existing variable modes do not prove permission to add more. Reuse actual mode IDs; isolate a missing mode's `addMode` before dependent writes and follow `components-variables` for the exact mode-limit error or an independent single-mode fallback with explicit rebinding. Preserve existing Light values. After an uncertain variable write, follow `reconcile` for affected values/aliases/bindings and any node inspection; do not replay merely because mode creation failed.
 
