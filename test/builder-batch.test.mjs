@@ -42,7 +42,7 @@ test('raw query selection keeps array semantics and preflights the capture cap a
 
 test('an unavailable explicit font stops the plan before creating its first scene node',async()=>{
  const f=await fixtureRuntime(),count=f.nodes.size
- f.figma.loadFontAsync=async()=>{throw Error('Unavailable font')}
+ f.figma.loadFontAsync=async()=>{throw 'Unavailable font'}
  await assert.rejects(f.runtime.run('use_figma',{code:"$fig.frame({name:'A'},[$fig.text({characters:'X',fontName:{family:'Missing',style:'Regular'}})])"}),error=>{
   assert.match(error.message,/Unavailable font/);assert.equal(error.batchResult.pendingCreates,2)
   assert.equal(error.batchResult.createdNodeIds.length,0);return true
