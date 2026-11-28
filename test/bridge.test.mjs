@@ -24,9 +24,9 @@ test('FIFO serial execution reaches the companion runtime, with no cross-documen
   const b=await rig(t),id=await connect(b),other=await connect(b,'Other'),{runtime,page}=await fixtureRuntime()
   const first=b.call(id,'use_figma',{code:`const n=figma.createFrame();figma.currentPage.appendChild(n);n.name='First';return {id:n.id}`},{mutation:true})
   const second=b.call(id,'get_metadata',{},{inspect:true})
-  const job=await runJob(b,id,runtime);assert.equal(job.method,'use_figma');await first
+  const job=await runJob(b,id,runtime);assert.equal(job.method,'use_figma');assert.equal(job.access,'write');await first
   assert.equal(b.documents.get(other).queue.length,0)
-  await runJob(b,id,runtime);const snapshot=await second;assert.equal(snapshot.value.currentPage.children[0].name,'First');assert.equal(page.children.length,1)
+  assert.equal((await runJob(b,id,runtime)).access,'read');const snapshot=await second;assert.equal(snapshot.value.currentPage.children[0].name,'First');assert.equal(page.children.length,1)
 })
 test('queued cancellation never dispatches and active cancellation never replays',async t=>{
   const b=await rig(t),id=await connect(b),control=new AbortController()

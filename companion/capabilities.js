@@ -29,7 +29,7 @@
   async function boundedRead(start,label,ms=5000) {
     let timer
     try {
-      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timed out in the current file')),ms)})])
+      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(label+' timed out in the current file'),{failureClass:'read-timeout'})),ms)})])
     } finally { clearTimeout(timer) }
   }
   async function listProbe(object, method, label) {

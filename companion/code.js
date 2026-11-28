@@ -152,7 +152,7 @@ globalThis.DSH_FIGMA_VERSION = "0.5.0-beta.1";
   async function boundedRead(start,label,ms=5000) {
     let timer
     try {
-      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timed out in the current file')),ms)})])
+      return await Promise.race([start(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error(label+' timed out in the current file'),{failureClass:'read-timeout'})),ms)})])
     } finally { clearTimeout(timer) }
   }
   async function listProbe(object, method, label) {
@@ -2507,7 +2507,10 @@ const node=figma.createNodeFromSvg(`<svg xmlns="http://www.w3.org/2000/svg" widt
         const nativeMessage=String(cause&&cause.message||cause)
         const error=new Error(/createCodeLayer.*(?:not a function|undefined)/.test(nativeMessage)&&typeof this.figma.createCodeLayer!=='function'?'FIGMA_CODE_LAYER_UNAVAILABLE: This editor does not expose local Code Layer creation. '+nativeMessage:nativeMessage)
         error.safeToRetryWithoutCanvasRead=method==='use_figma'?args.readOnly===true||!this.scriptEntered:method==='rollback'?!this.mutationEntered:['batch_edit','generate_diagram','generate_deck','apply_shader','import_dom_snapshot','create_variables','add_variable_modes','set_design_reference','clear_design_reference'].includes(method)&&!this.mutationEntered
-        if(method==='use_figma'&&args.readOnly)error.executionState='read-only'
+        if(method==='use_figma'&&args.readOnly||method==='get_libraries'){
+          error.executionState='read-only'
+          error.safeToRetryWithoutCanvasRead=true
+        }
         if(this.creationReceipt){try{error.cleanup=await scope.DshFigmaRecovery.failed(this)}catch{this.creationReceipt.dispose?.();error.cleanup={available:false,reason:'Cleanup evidence unavailable'}}}
         if(this.writeJournal)error.journal={...this.writeJournal,failedAt:{stack:String(cause.stack??'').split('\n').slice(0,3).join('\n')}}
         for(const key of ['journal','affected','failureClass'])if(cause?.[key]&&method!=='use_figma')error[key]=cause[key]
@@ -2703,7 +2706,7 @@ const referenceSummary = () => globalThis.DshFigmaReference.summary(globalThis.D
 const notifyReference = reference => figma.ui.postMessage({type:'reference-changed',reference:globalThis.DshFigmaReference.summary(reference),referenceSerial})
 figma.ui.onmessage = async message => {
   if (message.type === 'resize') {
-    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(520, Math.round(message.height))))
+    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(640, Math.round(message.height))))
     return
   }
   if (message.type === 'describe') {

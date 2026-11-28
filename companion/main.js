@@ -12,7 +12,7 @@ const referenceSummary = () => globalThis.DshFigmaReference.summary(globalThis.D
 const notifyReference = reference => figma.ui.postMessage({type:'reference-changed',reference:globalThis.DshFigmaReference.summary(reference),referenceSerial})
 figma.ui.onmessage = async message => {
   if (message.type === 'resize') {
-    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(520, Math.round(message.height))))
+    if (Number.isFinite(message.height)) figma.ui.resize(300, Math.max(158, Math.min(640, Math.round(message.height))))
     return
   }
   if (message.type === 'describe') {
