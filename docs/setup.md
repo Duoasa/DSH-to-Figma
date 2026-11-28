@@ -37,9 +37,9 @@ For other hosts, use their own CLI and profile, for example:
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-Use `dsh-to-figma@0.4.1` to pin the published stable version. Installing a public npm package does not require an npm account. Plain `npm install` downloads the package but does not activate it in DSH. Repeating the host's `add dsh-to-figma@latest` command updates an existing installation, including one previously installed from a local tarball.
+Use `dsh-to-figma@0.5.0` to pin the published stable version. Installing a public npm package does not require an npm account. Plain `npm install` downloads the package but does not activate it in DSH. Repeating the host's `add dsh-to-figma@latest` command updates an existing installation, including one previously installed from a local tarball.
 
-固定 npm 稳定版可用 `dsh-to-figma@0.4.1`。安装公开 npm 包无需 npm 账号；普通 `npm install` 仅下载包，不会在 DSH 中启用。再次执行宿主的 `add dsh-to-figma@latest` 可更新现有安装，也适用于从本地安装包切换到 npm。
+固定 npm 稳定版可用 `dsh-to-figma@0.5.0`。安装公开 npm 包无需 npm 账号；普通 `npm install` 仅下载包，不会在 DSH 中启用。再次执行宿主的 `add dsh-to-figma@latest` 可更新现有安装，也适用于从本地安装包切换到 npm。
 
 After installation, confirm the plugin is running in DSH, restart the host if needed, and ask DSH to call `figma_setup`. Import its generated local `manifest.json` in Figma Desktop, run the companion in the intended file, and call `figma_status` in DSH to confirm both versions and the connection. Keep the imported directory in place; close and rerun the Figma companion after each update. A successful package install alone does not verify a live Figma connection.
 

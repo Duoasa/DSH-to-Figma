@@ -1,8 +1,8 @@
 # 安装、连接与升级
 
-适用于 DSH to Figma 0.5.0-beta.1。具体菜单文字可能随宿主版本变化；安装时使用当前宿主的 CLI、profile 和 DSH_HOME，不套用开发机器的路径。
+适用于 DSH to Figma 0.5.0。具体菜单文字可能随宿主版本变化；安装时使用当前宿主的 CLI、profile 和 DSH_HOME，不套用开发机器的路径。
 
-当前 npm 稳定版为 0.4.1。下面的 `@latest` 安装命令面向稳定版。已安装本地 0.5 beta 时，要更新配套面板，可直接让当前 DSH 运行 `figma_setup`，然后关闭并重新运行 Figma 中同一目录的插件。
+更新 DSH 端后，让当前 DSH 运行 `figma_setup`，然后关闭并重新运行 Figma 中同一目录的配套插件。
 
 ## 提示词安装
 
@@ -25,7 +25,7 @@ macOS Desktop 的 `desktop` profile 由桌面应用管理。请使用应用内�
   plugin --profile desktop add dsh-to-figma@latest
 ```
 
-其他宿主使用对应 CLI：`dsh plugin --profile <你的-profile> add dsh-to-figma@latest`。固定 npm 稳定版可用 `dsh-to-figma@0.4.1`；安装无需 npm 账号。普通 `npm install` 只下载包，不会在 DSH 中启用。
+其他宿主使用对应 CLI：`dsh plugin --profile <你的-profile> add dsh-to-figma@latest`。固定 npm 稳定版可用 `dsh-to-figma@0.5.0`；安装无需 npm 账号。普通 `npm install` 只下载包，不会在 DSH 中启用。
 
 应用位置以本机为准。若全局 `dsh` 报 `managed exclusively by the Electron application`，改用内置 CLI；不要删除或重建 desktop profile。
 
@@ -80,7 +80,7 @@ macOS Desktop 的 `desktop` profile 由桌面应用管理。请使用应用内�
 
 ## 升级与旧版清理
 
-1. 更新稳定版时在当前宿主/profile 执行 `add dsh-to-figma@latest`。更新本地 beta 时，在同一 profile 安装对应的 beta 包。
+1. 更新稳定版时在当前宿主/profile 执行 `add dsh-to-figma@latest`。
 2. 重载 DSH 的插件组件，必要时重启宿主。仅磁盘包版本变新，不代表正在运行的代码已更新。
 3. 让 DSH 调用 `figma_setup` 更新当前配对目录；在 Figma 关闭并重新运行 Local 插件。通常原 manifest 路径不变，不必重复注册。
 4. 核对 DSH 运行版本和 Figma companionVersion。若仍旧，检查是否启动了旧的 Test/Workbench/其他 home 的 manifest。

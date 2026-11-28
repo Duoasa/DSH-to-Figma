@@ -48,7 +48,7 @@ https://github.com/Duoasa/DSH-to-Figma
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-固定 npm 稳定版可用 `dsh-to-figma@0.4.1`。安装无需 npm 账号；使用 DSH 的插件管理命令完成安装与启用。
+固定 npm 稳定版可用 `dsh-to-figma@0.5.0`。安装无需 npm 账号；使用 DSH 的插件管理命令完成安装与启用。
 
 1. 在 DSH 中启用 **DSH to Figma**，让 DSH 调用 `figma_setup` 生成配套插件。
 2. 在 Figma Desktop 选择 **Plugins → Development → Import plugin from manifest…**，导入返回的 `manifest.json`。
@@ -58,9 +58,7 @@ dsh plugin --profile web add dsh-to-figma@latest
 
 ## 功能
 
-### 0.5 本地 beta 新增功能
-
-以下功能适用于已安装 0.5 beta 的用户。上面的 npm 命令安装公开稳定版 0.4.1。
+### 0.5.0 新增功能
 
 - **批量截图与补截** — 在 Figma 里多选画板或组件，点击「截图选区」即可逐项预览。也可以让 DSH 按节点 ID 一次返回多张 PNG。展开「批量截图」能看到缺了哪一张，修正目标后只补缺项，保留其余结果。
 - **当前操作** — 面板显示 DSH 正在读取画板、写入画板、截图或导出。截图时显示进度，团队库读取超时会单独提示。
@@ -69,7 +67,7 @@ dsh plugin --profile web add dsh-to-figma@latest
 - **网页与代码** — 从网页导入内联 SVG 和可读取的位图，在工作区索引 SwiftUI 视图，并为 React 组件生成本地 Code Connect 模板。
 - **FigJam 与 Slides** — 在相应编辑器支持时复制 FigJam 页面及其连接线，按 ID 编辑或复制指定幻灯片，并更新演讲备注。
 
-### 0.4.1 稳定版功能
+### 其他功能
 
 <table>
 <tr>

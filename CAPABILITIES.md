@@ -1,4 +1,4 @@
-# Capability coverage — 0.5.0-beta.1
+# Capability coverage — 0.5.0
 
 The local catalog registers **43 tools**, including four workspace-only tools, plus five connection/help tools. Local Plugin API execution is the default. Official desktop/remote MCP retains dynamic tool discovery, original schemas, resources, prompts and OAuth; local features do not require remote approval.
 
@@ -36,7 +36,7 @@ This is a feature and API-boundary reference, not a verification checklist. See 
 - Corrected `compare` requires companion **featureVersion 7**.
 - Optional verification, restricted read-only scripts, font resolution and failed-node cleanup require **6**.
 - Semantic reads and base canvas workflows require **5**; capability/motion reads require **4**; core scripts remain compatible with **3**.
-- The package and companion version is **0.5.0-beta.1**; featureVersion is a protocol gate, not a product version.
+- The package and companion version is **0.5.0**; featureVersion is a protocol gate, not a product version.
 - `project_index`, `project_match`, `project_mappings` and `local_recipes` need a current Work workspace but no connected canvas.
 
 When a feature reports an old companion, run `figma_setup`, then close and rerun the paired plugin. Reuse valid status/capability evidence; refresh only for the target API when needed. The selected editor, exposed APIs, fonts and account permissions determine availability. A capability read is not proof of successful writes or visual acceptance. See [setup](docs/setup.md) for host compatibility and installation.

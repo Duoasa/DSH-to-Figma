@@ -1,6 +1,6 @@
-# Local workflow tools — 0.5.0-beta.1
+# Local workflow tools — 0.5.0
 
-These workflows are included in **0.5.0-beta.1**. They use the paired local companion and workspace helpers; no official remote MCP access is required. Official MCP mode still exposes its discovered schemas unchanged. The local tool contracts below must not be applied to an official tool merely because its name matches.
+These workflows are included in **0.5.0**. They use the paired local companion and workspace helpers; no official remote MCP access is required. Official MCP mode still exposes its discovered schemas unchanged. The local tool contracts below must not be applied to an official tool merely because its name matches.
 
 Semantic reads and base canvas workflows need companion featureVersion 5; quality/recovery options need 6, corrected comparison needs 7, and multi-target capture and the builder need 8. Run `figma_setup`, then close and rerun the paired companion if status shows an older feature version. The four workspace tools (`project_index`, `project_match`, `project_mappings`, `local_recipes`) require an active Work workspace but no connected canvas. Other calls use the selected document; keep them sequential.
 

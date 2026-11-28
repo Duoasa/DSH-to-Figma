@@ -1,4 +1,4 @@
-globalThis.DSH_FIGMA_VERSION = "0.5.0-beta.1";
+globalThis.DSH_FIGMA_VERSION = "0.5.0";
 /* MIT — Copyright (c) 2026 Duoasa. Public figma-use helper contract, local implementation. */
 ;(function (scope) {
   const forbidden = new Set(['__proto__', 'prototype', 'constructor'])

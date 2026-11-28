@@ -1,4 +1,4 @@
-# DSH to Figma · 0.5.0-beta.1
+# DSH to Figma · 0.5.0
 
 用自然语言读取、创建和修改 Figma 设计。默认通过本机插件连接，不消耗官方 Figma MCP 调用额度。
 
@@ -55,7 +55,7 @@ Figma 插件由 DSH 从内置代码生成，不需要另下 ZIP。通常位于 `
 
 ## 升级与连接排查
 
-本地 beta 更新使用对应的 beta 安装包，npm 的 `@latest` 当前指向稳定版 0.4.1。要刷新 Figma 配套插件，请在当前 DSH 运行 `figma_setup`，保留原导入目录，关闭并重新运行 Figma 插件。可用 `figma_status` 查看两端版本。
+使用当前宿主的插件管理命令更新 DSH to Figma。要刷新 Figma 配套插件，请在当前 DSH 运行 `figma_setup`，保留原导入目录，关闭并重新运行 Figma 插件。可用 `figma_status` 查看两端版本。
 
 若没有连接，先确认两端在同一台电脑、DSH 插件组件正在运行、Figma 文件中的 Local 插件窗口保持打开。遇到问题，把错误交给 DSH，并让它读取 `figma_read_guide` 的 `help-connection` 或 `help-troubleshooting`。
 

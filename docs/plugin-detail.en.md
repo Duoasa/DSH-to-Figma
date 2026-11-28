@@ -1,4 +1,4 @@
-# DSH to Figma · 0.5.0-beta.1
+# DSH to Figma · 0.5.0
 
 Read, create and edit Figma designs with natural language. The default local connection does not consume the official Figma MCP tool quota.
 
@@ -55,7 +55,7 @@ Bind and unbind through the companion's Design Reference section or through DSH.
 
 ## Updates and connection help
 
-Use the corresponding local beta package for beta updates. The npm `@latest` tag currently points to stable 0.4.1. To refresh the companion, run `figma_setup` in the current DSH installation, keep the imported folder in place, then close and rerun the Figma plugin. Use `figma_status` to check both versions.
+Use the plugin manager in your current DSH host to install an update. To refresh the companion, run `figma_setup` in the current DSH installation, keep the imported folder in place, then close and rerun the Figma plugin. Use `figma_status` to check both versions.
 
 If disconnected, check that both apps run on the same computer, the DSH component is running, and the Local plugin window remains open in the intended Figma file. Give DSH the error and ask it to read `help-connection` or `help-troubleshooting` through `figma_read_guide`.
 
