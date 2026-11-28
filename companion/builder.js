@@ -25,6 +25,7 @@
     let sequence=0,flushing=false,failed=false
     const plans=new Set(),ops=[],shots=[],fonts=new Map(),byId=new Map()
     const api={}
+    const createdIds=[]
     let changes
     const record=(list,node)=>{if(!list.some(item=>item.id===node.id))list.push({id:node.id,name:node.name})}
     function handle(kind,props={},source=null){
@@ -134,6 +135,7 @@
         if(h.kind==='table'){delete opts.rows;delete opts.columns}
       }
       h.live=n
+      if(h.kind!=='get')createdIds.push(n.id)
       if(parent&&n.parent?.id!==parent.id&&h.kind!=='get')parent.appendChild(n)
       if(h.kind==='autoLayout'){
         n.layoutMode=opts.layoutMode||'HORIZONTAL';n.primaryAxisSizingMode='AUTO';n.counterAxisSizingMode='AUTO'
@@ -181,14 +183,24 @@
       const created=[],updated=[],deleted=[]
       changes={created,updated,deleted}
       try{
-        await resources.flush()
         const pending=[...plans].filter(h=>!h.built)
+        // Explicit font names are known before resources or nodes are created.
+        for(const h of pending){
+          const font=h.options.fontName
+          if(font&&!fonts.has(JSON.stringify(font)))fonts.set(JSON.stringify(font),figma.loadFontAsync(font))
+        }
+        await Promise.all(fonts.values())
+        await resources.flush()
         for(const h of pending)if(!h.parent||h.parent.built)await build(h,h.parent?.live,new Set())
         for(const h of pending){if(!h.built)throw Error('Unresolved planned node');if(h.kind!=='get')record(created,h.live);else if(Object.keys(h.options).length)record(updated,h.live)}
         for(const op of ops.splice(0))await op()
         for(const shot of shots.splice(0))await capture(shot.handles.map(h=>h.id),shot.options)
         return {created,updated,deleted}
-      }catch(error){failed=true;throw error}finally{flushing=false}
+      }catch(error){
+        failed=true
+        error.batchResult={kind:'builder',state:'failed',createdNodeIds:[...createdIds],pendingCreates:[...plans].filter(h=>!h.live&&h.kind!=='get').length,pendingCaptures:shots.length,scope:'Observed builder nodes only; inspect existing nodes, resources and raw script writes separately.'}
+        throw error
+      }finally{flushing=false}
     }})
     return api
   }

@@ -49,7 +49,7 @@ Finally, confirm the connection with figma_status.
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-Use `dsh-to-figma@0.4.1` to pin this version. No npm account is required; the DSH plugin manager installs and activates the package.
+Use `dsh-to-figma@0.4.1` to pin the published stable version. No npm account is required; the DSH plugin manager installs and activates the package.
 
 1. Enable **DSH to Figma** in DSH and run `figma_setup` to generate the companion.
 2. In Figma Desktop, choose **Plugins → Development → Import plugin from manifest…** and select the returned `manifest.json`.

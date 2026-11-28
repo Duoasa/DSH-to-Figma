@@ -48,7 +48,7 @@ https://github.com/Duoasa/DSH-to-Figma
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-固定本版可用 `dsh-to-figma@0.4.1`。安装无需 npm 账号；使用 DSH 的插件管理命令完成安装与启用。
+固定 npm 稳定版可用 `dsh-to-figma@0.4.1`。安装无需 npm 账号；使用 DSH 的插件管理命令完成安装与启用。
 
 1. 在 DSH 中启用 **DSH to Figma**，让 DSH 调用 `figma_setup` 生成配套插件。
 2. 在 Figma Desktop 选择 **Plugins → Development → Import plugin from manifest…**，导入返回的 `manifest.json`。

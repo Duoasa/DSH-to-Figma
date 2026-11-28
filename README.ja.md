@@ -49,7 +49,7 @@ figma_setup を実行し、ローカルの manifest.json のパスと Figma へ�
 dsh plugin --profile web add dsh-to-figma@latest
 ```
 
-本バージョンに固定する場合は `dsh-to-figma@0.4.1` を使います。npm アカウントは不要です。DSH のプラグイン管理コマンドでインストールと有効化を行います。
+公開済みの安定版に固定する場合は `dsh-to-figma@0.4.1` を使います。npm アカウントは不要です。DSH のプラグイン管理コマンドでインストールと有効化を行います。
 
 1. DSH で **DSH to Figma** を有効にし、`figma_setup` で連携プラグインを生成します。
 2. Figma Desktop の **Plugins → Development → Import plugin from manifest…** から、返された `manifest.json` を選びます。
