@@ -42,7 +42,9 @@
   const channels = {
     TRANSLATION_X:[['tx','x','px']], TRANSLATION_Y:[['ty','y','px']], TRANSLATION_XY:[['tx','x','px'],['ty','y','px']],
     SCALE_X:[['sx','x','']], SCALE_Y:[['sy','y','']], SCALE_XY:[['sx','x',''],['sy','y','']],
-    ROTATION:[['rot',null,'deg']], OPACITY:[['opacity',null,'']]
+    TRANSFORM_3D_ROTATION_X:[['rx',null,'deg']], TRANSFORM_3D_ROTATION_Y:[['ry',null,'deg']],
+    TRANSFORM_3D_ROTATION_Z:[['rz',null,'deg']], TRANSFORM_3D_TRANSLATION_Z:[['tz',null,'px']],
+    SCENE_3D_PERSPECTIVE:[['perspective',null,'px']], ROTATION:[['rot',null,'deg']], OPACITY:[['opacity',null,'']]
   }
   function cssFor(item) {
     const unsupported = [], tracks = [], occupied = new Set(), raw = item.manualKeyframeTracks
@@ -51,6 +53,7 @@
     for (const [field, binding] of Object.entries(raw || {})) {
       try {
         const target = channels[field]
+        if(field.startsWith('TRANSFORM_3D_')&&(!item.transform3d||item.transform3d.type==='FREEFORM'))throw Error('A readable fixed-order pose is required for 3D conversion')
         if (!target) throw Error('Property has no supported CSS conversion')
         if (!binding || !Array.isArray(binding.keyframes) || binding.keyframes.length < 2 || binding.keyframes.length > 500) throw Error('Requires 2–500 native keyframes')
         if (target.some(([name]) => occupied.has(name))) throw Error('Overlapping scalar and vector channels are ambiguous')
@@ -64,6 +67,7 @@
           const values = target.map(([name, axis, unit]) => {
             let v = vector ? native.value?.[axis] : native.value
             if (!finite(v)) throw Error('Keyframe values must be finite')
+            if(field==='SCENE_3D_PERSPECTIVE'&&v<0)throw Error('Negative perspective keyframes are unsupported')
             if (field === 'OPACITY' && (v < 0 || v > 1)) throw Error('Opacity outside 0–1')
             if (field === 'ROTATION') v = -v // Figma is counterclockwise; CSS is clockwise.
             return [name, String(v) + unit]
@@ -102,9 +106,25 @@
       animations.push(animation + ' ' + duration + 's linear 1 both')
     }
     if (animations.length) {
-      if ([...occupied].some(v => v !== 'opacity')) {
-        const v = (name, fallback) => occupied.has(name) ? 'var(--dsh_' + suffix + '_' + name + ')' : fallback
-        initial.push('transform: translate(' + v('tx','0px') + ', ' + v('ty','0px') + ') rotate(' + v('rot','0deg') + ') scale(' + v('sx','1') + ', ' + v('sy','1') + ');')
+      const v = (name, fallback) => occupied.has(name) ? 'var(--dsh_' + suffix + '_' + name + ')' : fallback
+      const pose=item.transform3d,scene=item.scene3d,pivot=item.transformOrigin
+      if ([...occupied].some(key => !['opacity','perspective'].includes(key)) || pose?.type==='FIXED_ORDER') {
+        const transform=['translate('+v('tx','0px')+', '+v('ty','0px')+')','rotate('+v('rot','0deg')+')']
+        if(pose?.type==='FIXED_ORDER'||['rx','ry','rz','tz'].some(key=>occupied.has(key))){
+          transform.push('translateZ('+v('tz',(pose?.translateZ??0)+'px')+')')
+          for(const [axis,key] of [['X','rx'],['Y','ry'],['Z','rz']])transform.push('rotate'+axis+'('+v(key,(pose?.['rotate'+axis]??0)+'deg')+')')
+        }
+        transform.push('scale('+v('sx','1')+', '+v('sy','1')+')')
+        initial.push('transform: '+transform.join(' ')+';')
+      }
+      if(pose?.backfaceVisible===false)initial.push('backface-visibility: hidden;')
+      if(pivot?.x&&pivot?.y)initial.push('transform-origin: '+[pivot.x,pivot.y].map(p=>p.value+(p.unit==='PERCENT'?'%':'px')).join(' ')+';')
+      if(scene||occupied.has('perspective')){
+        initial.push('perspective: '+v('perspective',scene?.perspective>0?scene.perspective+'px':'none')+';')
+        if(scene?.preserve3d)initial.push('transform-style: preserve-3d;')
+      }
+      if(item.parentScene?.preserve3d||item.parentScene?.perspective>0){
+        rules.push('.dsh-scene-'+suffix+' { perspective: '+(item.parentScene.perspective>0?item.parentScene.perspective+'px':'none')+'; transform-style: '+(item.parentScene.preserve3d?'preserve-3d':'flat')+'; }')
       }
       initial.push('animation: ' + animations.join(', ') + ';')
       rules.push('.dsh-motion-' + suffix + ' {\n  ' + initial.join('\n  ') + '\n}')
@@ -128,6 +148,10 @@
       coverage.visitedNodes++
       const fields = args.codeFormat ? [...new Set([...(args.fields || []),'manualKeyframeTracks','animationStyles','timelines','reactions','motion'])] : args.fields
       const item = scope.DshFigmaCapabilities.motionContext(node, {...args, fields, maxBytes})
+      if(args.codeFormat){
+        for(const field of ['transform3d','scene3d','transformOrigin']){try{if(node[field]!==undefined)item[field]=node[field]}catch{}}
+        try{if(node.parent?.scene3d)item.parentScene=node.parent.scene3d}catch{}
+      }
       // Reserve room for final coverage/continuation so the whole response respects its budget.
       if (bytes(result) + bytes(item) + 700 > maxBytes) { limits.add('maxBytes'); coverage.traversalComplete = false; return false }
       nodes.push(item); coverage.returnedNodes++

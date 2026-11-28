@@ -1,4 +1,4 @@
-# Local figma-use contract (Codex Figma plugin 17.0.0 baseline)
+# Local figma-use contract (Codex Figma plugin 21.0.0 local subset)
 
 Read this guide before writing Plugin API code. This implements the documented helper contract in the real Figma editor, not the private cloud executor. See `docs/figma-use-17-alignment.md` for exact differences. Use `figma_status` to verify companion featureVersion >= 7 for corrected comparison, >= 6 for other quality/recovery tools and options, >= 5 for semantic/workflow tools, >= 4 for earlier capability/motion reads, or >= 3 for legacy core scripts. Read `components-variables` as well for ANY component creation, `figjam-slides` for those editors, and [local workflows](local-workflows.md) for structured authoring, baselines, project reuse and media.
 

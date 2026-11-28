@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { validateCaptureOptions,captureDomSnapshot } from '../lib/dom-capture.mjs'
 
 const source=await readFile(new URL('../companion/authoring.js',import.meta.url),'utf8')
+const capabilities=await readFile(new URL('../companion/capabilities.js',import.meta.url),'utf8')
 const plain=value=>JSON.parse(JSON.stringify(value))
 function fixture(editorType='figma'){
   let counter=0
@@ -27,7 +28,7 @@ function fixture(editorType='figma'){
   const definitions={amount:{name:'Amount',type:'NUMBER'},tint:{name:'Tint',type:'COLOR'},gradient:{name:'Gradient',type:'GRADIENT'}}
   const catalog=[{id:'fill-1',name:'Ocean',type:'fill',imported:true,propertyDefinitions:definitions},{id:'fx-1',name:'Glow',type:'effect',imported:false}]
   const runtime={figma,async node(id){const n=nodes.get(id);if(!n)throw new Error('Node not found');return n}}
-  const ctx=vm.createContext({});vm.runInContext(source,ctx)
+  const ctx=vm.createContext({setTimeout,clearTimeout});vm.runInContext(capabilities,ctx);vm.runInContext(source,ctx)
   return {figma,page,nodes,created,loaded,imports,catalog,make,parse:ctx.DshFigmaAuthoring.parseMermaid,run:(method,args={})=>ctx.DshFigmaAuthoring.execute(runtime,method,args)}
 }
 

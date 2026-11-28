@@ -158,3 +158,40 @@ test('reference accordion is collapsed, exports only on demand and shares bind/u
  assert.equal(h.elements.get('#reference-name').textContent,'品牌规范');assert.equal(h.elements.get('#reference-image').hidden,true)
  panel.open=false;panel.ontoggle();assert.equal(h.elements.get('#reference-image').src,'')
 })
+
+
+test('panel captures the selected nodes and retries only the missing ID, preserving prior previews',async()=>{
+ const h=await uiHarness(async url=>url.endsWith('/connect')?ok({connectionId:'panel'}):new Promise(()=>{}))
+ h.boot();await h.flush()
+ h.elements.get('#capture-selection').onclick()
+ const first=h.messages.at(-1).pluginMessage
+ assert.equal(first.type,'panel-capture');assert.equal(first.nodeIds,undefined)
+ h.send({type:'capture-progress',id:'stale',index:99,total:99})
+ assert.equal(h.elements.get('#activity-label').textContent,'正在截取选区')
+ h.send({type:'capture-progress',id:first.id,index:2,total:2})
+ assert.equal(h.elements.get('#activity-label').textContent,'正在截图 2 / 2')
+ const shot=(id,i=0)=>({nodeId:id,name:'Button',state:'image-returned',width:144,height:48,imageIndex:i})
+ h.send({type:'panel-capture-result',id:first.id,ok:true,result:{value:{items:[shot('1:2'),{nodeId:'1:3',state:'failed',error:'export failed'}],reconcile:{args:{nodeIds:['1:3'],scale:1}}},images:[{data:'YQ=='}]}})
+ assert.equal(h.elements.get('#capture-summary').textContent,'批量截图 · 1/2')
+ h.elements.get('#retry-capture').onclick()
+ const retry=h.messages.at(-1).pluginMessage
+ assert.deepEqual(Array.from(retry.nodeIds),['1:3']);assert.equal(retry.options.scale,1)
+ assert.notEqual(retry.id,first.id)
+ h.send({type:'panel-capture-result',id:retry.id,ok:true,result:{value:{items:[shot('1:3')]},images:[{data:'Yg=='}]}})
+ assert.equal(h.elements.get('#capture-summary').textContent,'批量截图 · 2/2')
+ assert.equal(h.elements.get('#retry-capture').hidden,true)
+ assert.equal(h.elements.get('#capture-items').children.length,2)
+})
+
+test('a write-capable script displays actual write and screenshot phases only for the active job',async()=>{
+ const h=await uiHarness(async url=>url.endsWith('/connect')?ok({connectionId:'running'}):ok({id:'active-script',method:'use_figma',args:{code:'return 1'}}))
+ h.boot();await h.flush()
+ assert.equal(h.elements.get('#activity-label').textContent,'正在执行画板脚本')
+ h.send({type:'canvas-write',id:'other'})
+ assert.equal(h.elements.get('#activity-label').textContent,'正在执行画板脚本')
+ h.send({type:'canvas-write',id:'active-script'})
+ assert.equal(h.elements.get('#activity-label').textContent,'正在写入画板')
+ h.send({type:'capture-progress',id:'active-script',index:1,total:4})
+ assert.equal(h.elements.get('#activity-label').textContent,'正在截图 1 / 4')
+ assert.equal(vm.runInContext("jobLabel({method:'get_metadata'})",h.ctx),'正在读取画板')
+})

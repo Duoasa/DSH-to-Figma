@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0-beta.1
+
+- Companion protocol 8 adds ordered multi-node and selection screenshots, per-node image metadata, recovery of failed or pending targets, and a Figma panel with operation state and local previews.
+- Added the local $fig builder, scoped query operations, native component slot bindings, library imports and no-wrapper SVG components.
+- Added native 3D pose editing and motion CSS, workspace SwiftUI indexing, local Code Connect templates, and bounded SVG/raster capture from rendered webpages.
+- Optional editor and account APIs report their availability per file. Editor acceptance is tracked separately from package checks.
+
+
 Versions 0.1.5 through 0.3.0 are not recorded in this file. Published versions in that span are listed in [GitHub Releases](https://github.com/Duoasa/DSH-to-Figma/releases) as v0.2.1, v0.2.2, v0.2.3, and v0.3.0. This file continues from 0.3.1.
 
 ## 0.4.1 — 2026-11-10
