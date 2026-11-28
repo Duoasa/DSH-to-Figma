@@ -7,7 +7,7 @@ description: Answer DSH to Figma setup and usage questions; inspect, create, edi
 
 UI quality is a delivery prerequisite: make verification easy and recovery cheap while keeping routine operations light. For replication, reuse the user’s stated fidelity target. If neither the request nor prior context establishes it, clarify once before detailed measurement or drawing: fast draft (main layout/hierarchy, approximate details), balanced reproduction (recommended; close proportions/colors/key components), or fine reproduction (closer spacing/typography/icon details). Do not ask again per tool call. Start with major structure/proportions, typography and key colors; measure finer details only where the agreed target or an observed mismatch warrants it. Balanced reproduction does not require exhaustive text-pixel scans before a first composition. Every tier requires a real visual check. Do not promise percentage fidelity, pixel perfection or fixed timing. Clarify fixed-size presentation versus content/container adaptation only if unresolved and material; combine with the fidelity question when both are unclear. Users choose outcome and use, not layout APIs.
 
-Current version: **0.4.1**. Use live status when connection or compatibility is in question; reuse valid observations.
+Current version: **0.5.0-beta.1**. Use live status when connection or compatibility is in question; reuse valid observations.
 
 ## User help
 

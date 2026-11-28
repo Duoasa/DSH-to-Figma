@@ -1,6 +1,6 @@
 # 安装、连接与升级
 
-适用：DSH to Figma 0.4.1。具体菜单文字可能随宿主版本变化；安装时使用当前宿主的 CLI、profile 和 DSH_HOME，不套用开发机器的路径。
+适用于 DSH to Figma 0.5.0-beta.1。具体菜单文字可能随宿主版本变化；安装时使用当前宿主的 CLI、profile 和 DSH_HOME，不套用开发机器的路径。
 
 ## 提示词安装
 
@@ -23,7 +23,7 @@ macOS Desktop 的 `desktop` profile 由桌面应用管理。请使用应用内�
   plugin --profile desktop add dsh-to-figma@latest
 ```
 
-其他宿主使用对应 CLI：`dsh plugin --profile <你的-profile> add dsh-to-figma@latest`。固定本版可用 `dsh-to-figma@0.4.1`；安装无需 npm 账号。普通 `npm install` 只下载包，不会在 DSH 中启用。
+其他宿主使用对应 CLI：`dsh plugin --profile <你的-profile> add dsh-to-figma@latest`。固定 npm 稳定版可用 `dsh-to-figma@0.4.1`；安装无需 npm 账号。普通 `npm install` 只下载包，不会在 DSH 中启用。
 
 应用位置以本机为准。若全局 `dsh` 报 `managed exclusively by the Electron application`，改用内置 CLI；不要删除或重建 desktop profile。
 
